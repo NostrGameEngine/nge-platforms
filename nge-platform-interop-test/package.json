@@ -5,7 +5,7 @@
   "license": "BSD-3-Clause",
   "devDependencies": {
     "@roamhq/wrtc": "0.10.0",
-    "puppeteer-core": "^24.22.3",
+    "puppeteer-core": "^26.1.0",
     "ws": "^8.18.3"
   }
 }
