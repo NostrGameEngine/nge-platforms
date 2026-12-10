@@ -30,6 +30,7 @@
  */
 package org.ngengine.platform.transport;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +83,7 @@ public class NGEHttpResponse {
 
     public String bodyAsString() {
         if (body == null) return null;
-        return new String(body);
+        return new String(body, StandardCharsets.UTF_8);
     }
 
     @Override

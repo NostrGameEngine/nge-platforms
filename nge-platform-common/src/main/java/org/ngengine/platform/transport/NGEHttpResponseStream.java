@@ -72,18 +72,18 @@ public class NGEHttpResponseStream {
 
     @Override
     public int hashCode() {
-        return Objects.hash(body.hashCode(), headers, statusCode, status);
+        return Objects.hash(body, headers, statusCode, status);
     }
 
     @Override
     public boolean equals(Object obj) {
         if (this == obj) return true;
-        if (!(obj instanceof NGEHttpResponse)) return false;
-        NGEHttpResponse other = (NGEHttpResponse) obj;
+        if (!(obj instanceof NGEHttpResponseStream)) return false;
+        NGEHttpResponseStream other = (NGEHttpResponseStream) obj;
         return (
             statusCode == other.statusCode &&
             status == other.status &&
-            body.equals(other.body) &&
+            Objects.equals(body, other.body) &&
             java.util.Objects.equals(headers, other.headers)
         );
     }
