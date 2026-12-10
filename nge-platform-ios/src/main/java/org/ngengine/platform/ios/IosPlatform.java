@@ -1134,36 +1134,40 @@ public class IosPlatform extends NGEPlatform {
         String currentUrl = url;
         int redirects = 0;
         while (true) {
-            URL requestUrl = URI.create(currentUrl).toURL();
+            URI requestUri = URI.create(currentUrl);
+            URL requestUrl = requestUri.toURL();
             HttpURLConnection connection = (HttpURLConnection) requestUrl.openConnection();
-            connection.setRequestMethod(method.toUpperCase());
-            connection.setConnectTimeout(timeoutMs);
-            connection.setReadTimeout(timeoutMs);
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0 nostr4j/1.0"
-            );
-            applyHeaders(headers, connection);
+            boolean handoff = false;
+            try {
+                connection.setRequestMethod(method.toUpperCase(java.util.Locale.ROOT));
+                connection.setConnectTimeout(timeoutMs);
+                connection.setReadTimeout(timeoutMs);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0 nostr4j/1.0"
+                );
+                applyHeaders(headers, connection);
+                writeRequestBody(connection, body);
 
-            writeRequestBody(connection, body);
-
-            int statusCode = connection.getResponseCode();
-            if (!isRedirect(statusCode)) {
-                return connection;
+                int statusCode = connection.getResponseCode();
+                String location = NGEUtils.isHttpRedirectStatus(statusCode) ? connection.getHeaderField("Location") : null;
+                if (location == null || location.isEmpty()) {
+                    handoff = true;
+                    return connection;
+                }
+                if (++redirects > MAX_HTTP_REDIRECTS) throw new IOException("Too many HTTP redirects");
+                URI redirectUri = IosNetworkSecurity.safeRedirectUri(requestUri, location);
+                if (!NGEUtils.isSameHttpOrigin(requestUri, redirectUri)) headers = null;
+                String redirectMethod = NGEUtils.getHttpMethodForRedirect(method, statusCode);
+                if (!redirectMethod.equals(method) || (statusCode == 303 && "GET".equals(redirectMethod))) {
+                    body = null;
+                }
+                method = redirectMethod;
+                currentUrl = redirectUri.toString();
+            } finally {
+                if (!handoff) connection.disconnect();
             }
-
-            String location = connection.getHeaderField("Location");
-            if (location == null || location.isEmpty()) {
-                return connection;
-            }
-            URI redirectUri = IosNetworkSecurity.safeRedirectUri(requestUrl.toURI(), location);
-            connection.disconnect();
-            redirects++;
-            if (redirects > MAX_HTTP_REDIRECTS) {
-                throw new IOException("Too many HTTP redirects");
-            }
-            currentUrl = redirectUri.toString();
         }
     }
 
@@ -1252,10 +1256,6 @@ public class IosPlatform extends NGEPlatform {
                 connection.setRequestProperty(entry.getKey(), entry.getValue());
             }
         }
-    }
-
-    private boolean isRedirect(int statusCode) {
-        return statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308;
     }
 
     private final List<String> protectedHttpHeaders = List.of("content-length", "host", "transfer-encoding", "connection");

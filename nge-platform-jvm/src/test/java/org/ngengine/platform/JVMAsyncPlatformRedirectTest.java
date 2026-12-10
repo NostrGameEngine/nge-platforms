@@ -30,6 +30,9 @@
  */
 package org.ngengine.platform;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Method;
@@ -68,6 +71,32 @@ public class JVMAsyncPlatformRedirectTest {
 
         Object result = buildRedirectRequest.invoke(platform, request, response, null, null, Duration.ofSeconds(5), 0);
         assertTrue(result instanceof Optional && ((Optional<?>) result).isPresent());
+    }
+
+    @Test
+    public void redirectRetrievalDropsTheBodyAndMethodPreservingRedirectKeepsIt() throws Exception {
+        JVMAsyncPlatform platform = new JVMAsyncPlatform();
+        URI source = URI.create("https://example.test/start");
+        URI target = source.resolve("/next");
+        HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.ofString("request body");
+        HttpRequest post = HttpRequest.newBuilder(source).POST(body).build();
+        HttpRequest getWithBody = HttpRequest.newBuilder(source).method("GET", body).build();
+        Method redirectBuilder = JVMAsyncPlatform.class.getDeclaredMethod(
+            "buildRedirectRequest", HttpRequest.class, URI.class, int.class
+        );
+        redirectBuilder.setAccessible(true);
+
+        HttpRequest retrieval = (HttpRequest) redirectBuilder.invoke(platform, post, target, 302);
+        assertEquals("GET", retrieval.method());
+        assertFalse(retrieval.bodyPublisher().isPresent());
+
+        HttpRequest followGet = (HttpRequest) redirectBuilder.invoke(platform, getWithBody, target, 303);
+        assertEquals("GET", followGet.method());
+        assertFalse(followGet.bodyPublisher().isPresent());
+
+        HttpRequest preserved = (HttpRequest) redirectBuilder.invoke(platform, post, target, 307);
+        assertEquals("POST", preserved.method());
+        assertSame(body, preserved.bodyPublisher().orElseThrow());
     }
 
     private static final class FixedResponse implements HttpResponse<Void> {
