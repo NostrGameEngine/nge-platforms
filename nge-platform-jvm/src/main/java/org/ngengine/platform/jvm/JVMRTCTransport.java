@@ -706,7 +706,7 @@ public class JVMRTCTransport implements RTCTransport {
 
     @Override
     public RTCDataChannel getDataChannel(String name) {
-        if (name == RTCTransport.DEFAULT_CHANNEL) name = defaultChannelLabel();
+        if (name == null) name = defaultChannelLabel();
         for (RTCDataChannel channel : channels.values()) {
             if (name.equals(channel.getName())) {
                 return channel;
