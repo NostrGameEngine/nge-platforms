@@ -658,6 +658,34 @@ public class NGEUtils {
         return uri;
     }
 
+    /** Compares the scheme, host, and effective port of two HTTP(S) URIs. */
+    public static boolean isSameHttpOrigin(URI source, URI target) {
+        String scheme = source.getScheme();
+        return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+            && scheme.equalsIgnoreCase(target.getScheme())
+            && source.getHost() != null
+            && source.getHost().equalsIgnoreCase(target.getHost())
+            && effectiveHttpPort(source) == effectiveHttpPort(target);
+    }
+
+    private static int effectiveHttpPort(URI uri) {
+        return uri.getPort() >= 0 ? uri.getPort() : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
+    }
+
+    /** Returns whether the status is a redirect followed by the HTTP clients. */
+    public static boolean isHttpRedirectStatus(int statusCode) {
+        return statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308;
+    }
+
+    /** Returns "GET" for a redirect that requests a new retrieval, or the original method otherwise. */
+    public static String getHttpMethodForRedirect(String method, int statusCode) {
+        if ((statusCode == 303 && !"HEAD".equalsIgnoreCase(method))
+            || ((statusCode == 301 || statusCode == 302) && "POST".equalsIgnoreCase(method))) {
+            return "GET";
+        }
+        return method;
+    }
+
     /**
      * Wrapper to exploit assert to toggle on/off debug code
      * usage:

@@ -1397,10 +1397,6 @@ public class JVMAsyncPlatform extends NGEPlatform {
             });
     }
 
-    private boolean isRedirect(int statusCode) {
-        return statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308;
-    }
-
     private Optional<HttpRequest> buildValidatedRedirectRequest(
         HttpRequest request,
         HttpResponse<?> response,
@@ -1409,7 +1405,7 @@ public class JVMAsyncPlatform extends NGEPlatform {
         Duration timeout,
         int redirects
     ) {
-        if (!isRedirect(response.statusCode())) {
+        if (!NGEUtils.isHttpRedirectStatus(response.statusCode())) {
             return Optional.empty();
         }
 
@@ -1440,13 +1436,17 @@ public class JVMAsyncPlatform extends NGEPlatform {
     private HttpRequest buildRedirectRequest(HttpRequest originalRequest, URI redirectUri, int statusCode) {
         HttpRequest.Builder redirectBuilder = HttpRequest.newBuilder().uri(redirectUri);
         originalRequest.timeout().ifPresent(redirectBuilder::timeout);
-        originalRequest.headers().map().forEach((name, values) -> values.forEach(value -> redirectBuilder.header(name, value)));
+        if (NGEUtils.isSameHttpOrigin(originalRequest.uri(), redirectUri)) {
+            originalRequest.headers().map().forEach((name, values) -> values.forEach(value -> redirectBuilder.header(name, value)));
+        }
 
         String method = originalRequest.method();
-        if (statusCode == 303 || ((statusCode == 301 || statusCode == 302) && method.equalsIgnoreCase("POST"))) {
+        String redirectMethod = NGEUtils.getHttpMethodForRedirect(method, statusCode);
+        // A 303 is a new retrieval, even if the original method was already GET.
+        if (!redirectMethod.equals(method) || (statusCode == 303 && "GET".equals(redirectMethod))) {
             redirectBuilder.GET();
         } else {
-            redirectBuilder.method(method, originalRequest.bodyPublisher().orElse(HttpRequest.BodyPublishers.noBody()));
+            redirectBuilder.method(redirectMethod, originalRequest.bodyPublisher().orElse(HttpRequest.BodyPublishers.noBody()));
         }
         return redirectBuilder.build();
     }

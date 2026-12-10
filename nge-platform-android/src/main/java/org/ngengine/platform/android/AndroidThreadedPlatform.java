@@ -944,14 +944,6 @@ public class AndroidThreadedPlatform extends NGEPlatform {
         });
     }
 
-    private boolean isHttpRedirect(int statusCode) {
-        return statusCode == HttpURLConnection.HTTP_MOVED_PERM
-                || statusCode == HttpURLConnection.HTTP_MOVED_TEMP
-                || statusCode == HttpURLConnection.HTTP_SEE_OTHER
-                || statusCode == 307
-                || statusCode == 308;
-    }
-
     private String getSafeRedirectUrl(URL requestUrl, HttpURLConnection connection) throws Exception {
         String location = connection.getHeaderField("Location");
         if (location == null || location.isEmpty()) {
@@ -990,36 +982,34 @@ public class AndroidThreadedPlatform extends NGEPlatform {
         while (true) {
             URL requestUrl = new URL(currentUrl);
             HttpURLConnection connection = (HttpURLConnection) requestUrl.openConnection();
-            connection.setRequestMethod(method.toUpperCase());
-            connection.setConnectTimeout(timeoutMs);
-            connection.setReadTimeout(timeoutMs);
-            connection.setInstanceFollowRedirects(false);
+            boolean handoff = false;
+            try {
+                connection.setRequestMethod(method.toUpperCase(java.util.Locale.ROOT));
+                connection.setConnectTimeout(timeoutMs);
+                connection.setReadTimeout(timeoutMs);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0 nostr4j/1.0");
+                applyHeaders(headers, connection);
+                writeRequestBody(connection, body);
 
-            // Set default User-Agent
-            connection.setRequestProperty("User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0 nostr4j/1.0");
-
-            // Add custom headers
-            applyHeaders(headers, connection);
-
-            // Handle request body for POST, PUT, etc.
-            writeRequestBody(connection, body);
-
-            int statusCode = connection.getResponseCode();
-            if (!isHttpRedirect(statusCode)) {
-                return connection;
+                int statusCode = connection.getResponseCode();
+                String redirectUrl = NGEUtils.isHttpRedirectStatus(statusCode) ? getSafeRedirectUrl(requestUrl, connection) : null;
+                if (redirectUrl == null) {
+                    handoff = true;
+                    return connection;
+                }
+                if (++redirects > MAX_HTTP_REDIRECTS) throw new IOException("Too many HTTP redirects");
+                if (!NGEUtils.isSameHttpOrigin(requestUrl.toURI(), URI.create(redirectUrl))) headers = null;
+                String redirectMethod = NGEUtils.getHttpMethodForRedirect(method, statusCode);
+                if (!redirectMethod.equals(method) || (statusCode == 303 && "GET".equals(redirectMethod))) {
+                    body = null;
+                }
+                method = redirectMethod;
+                currentUrl = redirectUrl;
+            } finally {
+                if (!handoff) connection.disconnect();
             }
-
-            String redirectUrl = getSafeRedirectUrl(requestUrl, connection);
-            if (redirectUrl == null) {
-                return connection;
-            }
-            connection.disconnect();
-            redirects++;
-            if (redirects > MAX_HTTP_REDIRECTS) {
-                throw new IOException("Too many HTTP redirects");
-            }
-            currentUrl = redirectUrl;
         }
     }
 

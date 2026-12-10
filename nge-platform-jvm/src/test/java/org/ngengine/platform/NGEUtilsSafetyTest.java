@@ -32,10 +32,13 @@ package org.ngengine.platform;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.math.BigInteger;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -43,6 +46,41 @@ import java.util.List;
 import org.junit.Test;
 
 public class NGEUtilsSafetyTest {
+
+    @Test
+    public void httpOriginsIncludeSchemeHostAndEffectivePort() {
+        URI origin = URI.create("https://cdn.example.test/resource");
+        assertTrue(NGEUtils.isSameHttpOrigin(origin, URI.create("https://CDN.example.test:443/other")));
+        assertFalse(NGEUtils.isSameHttpOrigin(origin, URI.create("https://other.example.test/other")));
+        assertFalse(NGEUtils.isSameHttpOrigin(origin, URI.create("http://cdn.example.test/other")));
+        assertFalse(NGEUtils.isSameHttpOrigin(origin, URI.create("https://cdn.example.test:8443/other")));
+        assertFalse(NGEUtils.isSameHttpOrigin(URI.create("//cdn.example.test/resource"), origin));
+    }
+
+    @Test
+    public void followsOnlySupportedHttpRedirectStatuses() {
+        for (int status : new int[] { 301, 302, 303, 307, 308 }) {
+            assertTrue(NGEUtils.isHttpRedirectStatus(status));
+        }
+        for (int status : new int[] { 200, 300, 304, 305 }) {
+            assertFalse(NGEUtils.isHttpRedirectStatus(status));
+        }
+    }
+
+    @Test
+    public void selectsTheHttpMethodForEachRedirect() {
+        assertEquals("GET", NGEUtils.getHttpMethodForRedirect("POST", 301));
+        assertEquals("GET", NGEUtils.getHttpMethodForRedirect("post", 302));
+        assertEquals("GET", NGEUtils.getHttpMethodForRedirect("PUT", 303));
+        assertEquals("GET", NGEUtils.getHttpMethodForRedirect("GET", 303));
+        assertEquals("HEAD", NGEUtils.getHttpMethodForRedirect("HEAD", 303));
+        assertEquals("PUT", NGEUtils.getHttpMethodForRedirect("PUT", 302));
+        assertEquals("POST", NGEUtils.getHttpMethodForRedirect("POST", 307));
+        assertEquals("POST", NGEUtils.getHttpMethodForRedirect("POST", 308));
+        assertEquals("POST", NGEUtils.getHttpMethodForRedirect("POST", 200));
+        String extensionMethod = String.join("", "CUSTOM", "-METHOD");
+        assertSame(extensionMethod, NGEUtils.getHttpMethodForRedirect(extensionMethod, 307));
+    }
 
     @Test
     public void safeLongBigIntegerOutOfRangeThrows() {
