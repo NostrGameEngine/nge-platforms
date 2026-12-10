@@ -129,6 +129,19 @@ public class FileSystemVStoreCreateTest {
     }
 
     @Test(timeout = 5000)
+    public void failedReplacingWriteRemovesItsTemporaryFile() throws Exception {
+        Path base = temporary.newFolder("write-cleanup").toPath();
+        Path directory = Files.createDirectory(base.resolve("destination"));
+        FileSystemVStore store = new FileSystemVStore(base);
+        OutputStream output = store.write("destination").await();
+        output.write(1);
+        assertThrows(IOException.class, output::close);
+        try (var entries = Files.list(base)) {
+            assertEquals(List.of(directory), entries.toList());
+        }
+    }
+
+    @Test(timeout = 5000)
     public void publicQueueSnapshotsBeforeDispatchAndErasesOnlyAfterCompletion() throws Exception {
         ControlledBackend blocker = new ControlledBackend(); ControlledBackend backend = new ControlledBackend();
         AsyncTask<Boolean> blocked = new VStore(blocker).createIfAbsent("blocker.bin", value(1, 1));

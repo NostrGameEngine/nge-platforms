@@ -35,6 +35,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
@@ -62,8 +63,17 @@ public class FileSystemVStore implements VStoreBackend {
                 (res, rej) -> {
                     try {
                         Path fullPath = Util.safePath(basePath, path, false);
-                        InputStream is = Files.newInputStream(fullPath);
-                        res.accept(is);
+                        InputStream input = Files.newInputStream(fullPath);
+                        try {
+                            res.accept(input);
+                        } catch (RuntimeException | Error failure) {
+                            try {
+                                input.close();
+                            } catch (IOException cleanup) {
+                                failure.addSuppressed(cleanup);
+                            }
+                            throw failure;
+                        }
                     } catch (IOException e) {
                         rej.accept(e);
                     }
@@ -80,16 +90,12 @@ public class FileSystemVStore implements VStoreBackend {
                 (res, rej) -> {
                     try {
                         Path fullPath = Util.safePath(basePath, path, true);
-                        SafeFileOutputStream os = new SafeFileOutputStream(fullPath);
+                        SafeFileOutputStream os = SafeFileOutputStream.open(fullPath);
                         try {
                             res.accept(os);
-                        } catch (RuntimeException e) {
-                            try {
-                                os.close();
-                            } catch (IOException closeError) {
-                                e.addSuppressed(closeError);
-                            }
-                            throw e;
+                        } catch (RuntimeException | Error failure) {
+                            os.abort(failure);
+                            throw failure;
                         }
                     } catch (IOException e) {
                         rej.accept(e);
@@ -146,7 +152,7 @@ public class FileSystemVStore implements VStoreBackend {
                 (res, rej) -> {
                     try (var walk = Files.walk(basePath)) {
                         List<String> files = walk
-                            .filter(Files::isRegularFile)
+                            .filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
                             .map(basePath::relativize)
                             .map(Path::toString)
                             .toList();
@@ -164,18 +170,32 @@ public class FileSystemVStore implements VStoreBackend {
      * to the target location on close, preventing corruption if the process is
      * interrupted or crashes during write.
      */
-    private static class SafeFileOutputStream extends OutputStream {
+    private static final class SafeFileOutputStream extends OutputStream {
 
         private final Path targetPath;
         private final Path tempPath;
         private final FileOutputStream tempStream;
         private boolean closed = false;
 
-        public SafeFileOutputStream(Path targetPath) throws IOException {
+        private SafeFileOutputStream(Path targetPath, Path tempPath, FileOutputStream tempStream) {
             this.targetPath = targetPath;
-            Files.createDirectories(targetPath.getParent());
-            this.tempPath = Files.createTempFile(targetPath.getParent(), "vstore", ".tmp");
-            this.tempStream = new FileOutputStream(tempPath.toFile());
+            this.tempPath = tempPath;
+            this.tempStream = tempStream;
+        }
+
+        static SafeFileOutputStream open(Path targetPath) throws IOException {
+            Path parent = java.util.Objects.requireNonNull(targetPath.getParent(), "Store parent directory");
+            Path temporary = Files.createTempFile(parent, "vstore", ".tmp");
+            try {
+                return new SafeFileOutputStream(targetPath, temporary, new FileOutputStream(temporary.toFile()));
+            } catch (IOException | RuntimeException | Error failure) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
         }
 
         @Override
@@ -198,21 +218,42 @@ public class FileSystemVStore implements VStoreBackend {
             tempStream.flush();
         }
 
+        void abort(Throwable failure) {
+            if (closed) return;
+            closed = true;
+            try {
+                tempStream.close();
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            try {
+                Files.deleteIfExists(tempPath);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+        }
+
         @Override
         public void close() throws IOException {
             if (closed) {
                 return;
             }
 
-            // Ensure all data is written to disk
-            tempStream.flush();
-            tempStream.getFD().sync(); // Force sync to disk
-            tempStream.close();
-
-            // Atomic move
-            Files.move(tempPath, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-
             closed = true;
+            try {
+                try (FileOutputStream output = tempStream) {
+                    output.flush();
+                    output.getFD().sync();
+                }
+                Files.move(tempPath, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException | RuntimeException | Error failure) {
+                try {
+                    Files.deleteIfExists(tempPath);
+                } catch (IOException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
         }
     }
 }
