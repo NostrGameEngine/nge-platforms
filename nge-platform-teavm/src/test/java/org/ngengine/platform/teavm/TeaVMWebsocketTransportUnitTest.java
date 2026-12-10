@@ -50,9 +50,11 @@ import org.teavm.jso.JSObject;
 import org.teavm.junit.JsModuleTest;
 import org.teavm.junit.ServeJS;
 import org.teavm.junit.SkipJVM;
+import org.teavm.junit.AsyncEnabled;
 import org.teavm.junit.TeaVMTestRunner;
 
 @RunWith(TeaVMTestRunner.class)
+@AsyncEnabled
 @JsModuleTest
 @SkipJVM
 public class TeaVMWebsocketTransportUnitTest {
