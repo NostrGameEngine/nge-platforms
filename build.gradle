@@ -10,11 +10,13 @@ buildscript {
         constraints {
             classpath "com.google.guava:guava:33.7.2-jre"
             classpath "org.apache.commons:commons-lang3:3.18.0"
+            classpath "org.apache.httpcomponents:httpclient:4.5.14"
             classpath "org.bitbucket.b_c:jose4j:0.9.6"
             classpath "org.bouncycastle:bcpkix-jdk18on:1.85"
             classpath "org.bouncycastle:bcprov-jdk18on:1.85"
             classpath "org.bouncycastle:bcutil-jdk18on:1.85"
             classpath "org.jdom:jdom2:2.0.6.1"
+            classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20"
         }
     }
  }
@@ -287,11 +289,21 @@ def applyConf = { proj, isAndroid ->
 
 
 subprojects { proj ->
-    // AGP's emulator and instrumentation runner resolve their own host-side classpaths.
-    // Keep the gRPC transitives aligned with the patched Netty 4.1 line there only.
+    // AGP resolves lint and the instrumentation runner on separate host-side classpaths.
+    // Keep these constraints out of the platform libraries' published dependency graph.
     proj.configurations.configureEach { conf ->
         if (conf.name.startsWith("unified-test-platform-")) {
             conf.dependencies.add(proj.dependencies.platform("io.netty:netty-bom:4.1.137.Final"))
+        }
+        if (conf.name.startsWith("unified-test-platform-") || conf.name == "lintClassPath") {
+            [
+                "com.google.guava:guava:33.7.2-jre",
+                "org.apache.commons:commons-lang3:3.18.0",
+                "org.apache.httpcomponents:httpclient:4.5.14",
+                "org.bouncycastle:bcpkix-jdk18on:1.85",
+                "org.bouncycastle:bcprov-jdk18on:1.85",
+                "org.bouncycastle:bcutil-jdk18on:1.85"
+            ].each { dependency -> proj.dependencies.constraints.add(conf.name, dependency) }
         }
     }
   
