@@ -51,7 +51,9 @@ import org.ngengine.platform.AsyncExecutor;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.NGEUtils;
+import org.ngengine.platform.SchnorrSigner;
 import org.ngengine.platform.VStore;
+import org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature;
 import org.ngengine.platform.transport.RTCTransport;
 import org.ngengine.platform.transport.WebsocketTransport;
 
@@ -64,10 +66,15 @@ public final class JVMReachAllMain {
     private static final boolean INCLUDE_NATIVE_RTC =
         Boolean.getBoolean("nge.reachall.includeNativeRtc") ||
         Boolean.parseBoolean(System.getenv().getOrDefault("NGE_REACHALL_INCLUDE_NATIVE_RTC", "false"));
+    private static Path scratchDirectory;
 
     private JVMReachAllMain() {}
 
     public static void main(String[] args) throws Exception {
+        System.setProperty("nge-platforms.allowLoopbackInURIs", "true");
+        scratchDirectory = Files.createTempDirectory("nge-reachall-");
+        System.setProperty("app.cache.dir", scratchDirectory.resolve("cache").toString());
+        System.setProperty("app.data.dir", scratchDirectory.resolve("data").toString());
         JVMAsyncPlatform platform = new JVMAsyncPlatform();
         try {
             NGEPlatform.set(platform);
@@ -75,19 +82,24 @@ public final class JVMReachAllMain {
             // Platform may already be initialized in-process by previous calls.
         }
 
-        exerciseReflectionSurface();
-        exerciseDirectReflectionInvocations(platform);
-        exerciseDirectInvocations(platform);
-        exerciseCryptoAndEncoding(platform);
-        exerciseAllocators(platform);
-        exerciseAllocatorGuardHooks(platform);
-        exerciseAsyncAndTasks(platform);
-        exerciseStorage(platform);
-        exerciseTransports(platform);
-        exerciseHttpRequests(platform);
-        exerciseClipboardAndBrowser(platform);
-        exerciseUtilityClasses(platform);
-        exerciseNetworkSecurity(platform);
+        try {
+            exerciseReflectionSurface();
+            exerciseDirectReflectionInvocations(platform);
+            exerciseDirectInvocations(platform);
+            exerciseCryptoAndEncoding(platform);
+            exerciseSecpAndByteBuffers(platform);
+            exerciseAllocators(platform);
+            exerciseAllocatorGuardHooks(platform);
+            exerciseAsyncAndTasks(platform);
+            exerciseStorage(platform);
+            exerciseTransports(platform);
+            exerciseHttpRequests(platform);
+            exerciseClipboardAndBrowser(platform);
+            exerciseUtilityClasses(platform);
+            exerciseNetworkSecurity(platform);
+        } finally {
+            deleteScratchDirectory(scratchDirectory);
+        }
     }
 
     private static void exerciseCryptoAndEncoding(JVMAsyncPlatform platform) {
@@ -98,6 +110,7 @@ public final class JVMReachAllMain {
 
         safeRun("sha256-string", () -> platform.sha256("reach-all"));
         safeRun("sha256-bytes", () -> platform.sha256(message));
+        safeRun("supports-minimal-json-escaping", platform::supportsMinimalJSONEscaping);
         safeRun("to-json-collection", () -> platform.toJSON(List.of("a", "b", "c")));
         safeRun(
             "to-json-map",
@@ -183,6 +196,48 @@ public final class JVMReachAllMain {
         );
     }
 
+    private static void exerciseSecpAndByteBuffers(JVMAsyncPlatform platform) {
+        safeRun(
+            "secp256k1-recoverable",
+            () -> {
+                byte[] privateKey = Util.bytesFromBigInteger(BigInteger.ONE);
+                byte[] hash = new byte[32];
+                byte[] publicKey = platform.secp256k1PublicKeyCreate(privateKey, true);
+                platform.secp256k1PrivateKeyVerify(privateKey);
+                platform.secp256k1PublicKeyVerify(publicKey);
+                platform.secp256k1PublicKeyCreate(privateKey, false);
+                Secp256k1RecoverableSignature signature = platform.secp256k1SignRecoverable(hash, privateKey);
+                byte[] signatureBytes = signature.getSignature64();
+                platform.secp256k1RecoverPublicKey(hash, signatureBytes, signature.getRecoveryId(), true);
+                platform.secp256k1RecoverPublicKey(hash, signatureBytes, signature.getRecoveryId(), false);
+                return null;
+            }
+        );
+        safeRun(
+            "byte-buffer-crypto",
+            () -> {
+                ByteBuffer key = ByteBuffer.wrap(new byte[32]);
+                ByteBuffer first = ByteBuffer.wrap("reach-all-buffer".getBytes(StandardCharsets.UTF_8));
+                ByteBuffer second = ByteBuffer.wrap("crypto".getBytes(StandardCharsets.UTF_8));
+                platform.sha256(first);
+                platform.hmac(key, first, second);
+                platform.hmac(key, first, null);
+                return null;
+            }
+        );
+        safeRun(
+            "prepared-schnorr-signer",
+            () -> {
+                byte[] privateKey = Util.bytesFromBigInteger(BigInteger.valueOf(3));
+                byte[] publicKey = platform.genPubKey(privateKey);
+                String message = "00".repeat(32);
+                SchnorrSigner signer = platform.createSchnorrSigner(() -> ByteBuffer.wrap(privateKey));
+                String signature = await(signer.sign(message));
+                return platform.schnorrVerify(message, signature, publicKey);
+            }
+        );
+    }
+
     private static void exerciseAllocators(JVMAsyncPlatform platform) {
         safeRun(
             "allocator-malloc-free",
@@ -197,7 +252,36 @@ public final class JVMReachAllMain {
             () -> {
                 ByteBuffer buf = platform.getNativeAllocator().calloc(1, 64);
                 ByteBuffer resized = platform.getNativeAllocator().realloc(buf, 128);
-                platform.getNativeAllocator().free(resized);
+                platform.getNativeAllocator().free(resized != null ? resized : buf);
+                return null;
+            }
+        );
+        safeRun(
+            "allocator-aligned-free",
+            () -> {
+                JVMNGEAllocator allocator = new JVMNGEAllocator();
+                ByteBuffer buffer = allocator.mallocAligned(64, 16);
+                allocator.address(buffer);
+                allocator.freeBuffer(buffer);
+                return null;
+            }
+        );
+        safeRun(
+            "allocator-raw-functions",
+            () -> {
+                JVMNGEAllocator allocator = new JVMNGEAllocator();
+                allocator.mallocFunctionPointer();
+                allocator.callocFunctionPointer();
+                allocator.reallocFunctionPointer();
+                allocator.freeFunctionPointer();
+                allocator.alignedAllocFunctionPointer();
+                allocator.alignedFreeFunctionPointer();
+                long raw = allocator.mallocRaw(64);
+                allocator.freeRaw(raw);
+                long zeroed = allocator.callocRaw(2, 32);
+                allocator.freeRaw(zeroed);
+                long aligned = allocator.mallocAlignedRaw(64, 64);
+                allocator.freeAlignedRaw(aligned);
                 return null;
             }
         );
@@ -281,10 +365,12 @@ public final class JVMReachAllMain {
         safeRun(
             "filesystem-vstore",
             () -> {
-                Path tmp = Files.createTempDirectory("nge-reachall");
+                Path tmp = newScratchDirectory("filesystem-");
                 FileSystemVStore backend = new FileSystemVStore(tmp);
                 await(backend.write("a.txt")).write("hello".getBytes(StandardCharsets.UTF_8));
-                await(backend.read("a.txt")).close();
+                try (InputStream input = await(backend.read("a.txt"))) {
+                    input.readAllBytes();
+                }
                 await(backend.exists("a.txt"));
                 await(backend.listAll());
                 await(backend.delete("a.txt"));
@@ -301,6 +387,12 @@ public final class JVMReachAllMain {
                 await(store.exists("b.txt"));
                 await(store.listAll());
                 await(store.delete("b.txt"));
+                VStore dataStore = platform.getDataStore("nge-reachall", "data");
+                await(dataStore.writeFully("c.txt", "persistent".getBytes(StandardCharsets.UTF_8)));
+                await(dataStore.readFully("c.txt"));
+                await(dataStore.exists("c.txt"));
+                await(dataStore.listAll());
+                await(dataStore.delete("c.txt"));
                 return null;
             }
         );
@@ -308,7 +400,7 @@ public final class JVMReachAllMain {
         safeRun(
             "filesystem-createIfAbsent",
             () -> {
-                Path tmp = Files.createTempDirectory("nge-reachall-createifabsent");
+                Path tmp = newScratchDirectory("createifabsent-");
                 FileSystemVStore backend = new FileSystemVStore(tmp);
                 // createIfAbsent should create the file atomically and return true on first create
                 try {
@@ -338,7 +430,7 @@ public final class JVMReachAllMain {
 
                 // Exercise publishIfAbsent competing-link path by injecting a linkPublisher that simulates a competing create
                 try {
-                    java.nio.file.Path tmp2 = Files.createTempDirectory("nge-reachall-compete");
+                    java.nio.file.Path tmp2 = newScratchDirectory("compete-");
                     FileSystemVStore competing = new FileSystemVStore(tmp2, (target, completeTemporary) -> {
                         throw new java.nio.file.FileAlreadyExistsException(target.toString());
                     }, parent -> {
@@ -462,6 +554,7 @@ public final class JVMReachAllMain {
                             await(ws.send("hello"));
 
                             // Send a large text message to exercise chunking path
+                            jws.setMaxMessageSize(1024);
                             StringBuilder big = new StringBuilder();
                             for (int i = 0; i < 70_000; i++) big.append('x');
                             await(ws.send(big.toString()));
@@ -512,6 +605,21 @@ public final class JVMReachAllMain {
                     await(ws.close("reach-all-close"));
                 } catch (Throwable ignored) {}
 
+                return null;
+            }
+        );
+
+        safeRun(
+            "websocket-local-echo",
+            () -> {
+                JVMReachAllLocalHarness.exerciseWebSocket(platform);
+                return null;
+            }
+        );
+        safeRun(
+            "stun-checker-local",
+            () -> {
+                JVMReachAllLocalHarness.exerciseStunChecker();
                 return null;
             }
         );
@@ -617,100 +725,10 @@ public final class JVMReachAllMain {
             }
         );
 
-        // If native libdatachannel is available, attempt an in-process RTC pair to exercise signaling and data channels end-to-end.
         safeRun(
             "rtc-local-pair",
             () -> {
-                if (!INCLUDE_NATIVE_RTC) {
-                    return null;
-                }
-
-                try {
-                    Duration p2pAttemptTimeout2 = Duration.ofSeconds(5);
-                    Collection<String> stun2 = new ArrayList<>();
-
-                    RTCTransport a = platform.newRTCTransport(p2pAttemptTimeout2, "reach-a", stun2);
-                    RTCTransport b = platform.newRTCTransport(p2pAttemptTimeout2, "reach-b", stun2);
-
-                    final java.util.concurrent.atomic.AtomicBoolean gotMessage = new java.util.concurrent.atomic.AtomicBoolean(
-                        false
-                    );
-
-                    b.addListener(
-                        new org.ngengine.platform.transport.RTCTransportListener() {
-                            @Override
-                            public void onLocalRTCIceCandidate(
-                                org.ngengine.platform.transport.RTCTransportIceCandidate candidate
-                            ) {}
-
-                            @Override
-                            public void onRTCBinaryMessage(
-                                org.ngengine.platform.transport.RTCDataChannel channel,
-                                java.nio.ByteBuffer msg
-                            ) {
-                                gotMessage.set(true);
-                            }
-
-                            @Override
-                            public void onRTCChannelError(
-                                org.ngengine.platform.transport.RTCDataChannel channel,
-                                Throwable e
-                            ) {}
-
-                            @Override
-                            public void onRTCChannelReady(org.ngengine.platform.transport.RTCDataChannel channel) {}
-
-                            @Override
-                            public void onRTCBufferedAmountLow(org.ngengine.platform.transport.RTCDataChannel channel) {}
-
-                            @Override
-                            public void onRTCChannelClosed(org.ngengine.platform.transport.RTCDataChannel channel) {}
-
-                            @Override
-                            public void onRTCDisconnected(String reason) {}
-
-                            @Override
-                            public void onRTCConnected() {}
-                        }
-                    );
-
-                    try {
-                        // a listens -> offer
-                        org.ngengine.platform.AsyncTask<String> offerTask = a.listen();
-                        String offer = offerTask.await();
-
-                        // b connects with offer -> returns answer
-                        org.ngengine.platform.AsyncTask<String> answerTask = b.connect(offer);
-                        String answer = answerTask.await();
-
-                        // a connects with answer
-                        a.connect(answer);
-
-                        // create data channels on both sides
-                        org.ngengine.platform.AsyncTask<org.ngengine.platform.transport.RTCDataChannel> chA =
-                            a.createDataChannel("reach-all", null, true, true, -1, null);
-                        org.ngengine.platform.AsyncTask<org.ngengine.platform.transport.RTCDataChannel> chB =
-                            b.createDataChannel("reach-all", null, true, true, -1, null);
-
-                        org.ngengine.platform.transport.RTCDataChannel ca = chA.await();
-                        org.ngengine.platform.transport.RTCDataChannel cb = chB.await();
-
-                        if (ca != null && cb != null) {
-                            try {
-                                ca.write(java.nio.ByteBuffer.wrap(new byte[] { 9, 9, 9 }));
-                            } catch (Throwable ignored) {}
-
-                            // give some time for message delivery (best-effort)
-                            try {
-                                Thread.sleep(200);
-                            } catch (InterruptedException ignored) {}
-                        }
-                    } catch (Throwable ignored) {}
-
-                    a.close();
-                    b.close();
-                } catch (Throwable ignored) {}
-
+                JVMReachAllLocalHarness.exerciseRtcPair(platform, INCLUDE_NATIVE_RTC);
                 return null;
             }
         );
@@ -723,21 +741,22 @@ public final class JVMReachAllMain {
                 final java.net.ServerSocket server = new java.net.ServerSocket(0);
                 Thread t = new Thread(() -> {
                     try {
-                        for (int i = 0; i < 2; i++) {
+                        for (int i = 0; i < 6; i++) {
                             java.net.Socket s = server.accept();
                             try {
                                 java.io.BufferedReader r = new java.io.BufferedReader(
                                     new java.io.InputStreamReader(s.getInputStream())
                                 );
+                                String requestLine = r.readLine();
                                 String line;
                                 while ((line = r.readLine()) != null && !line.isEmpty()) {}
-                                byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+                                boolean redirect = requestLine != null && requestLine.startsWith("GET /redirect ");
+                                byte[] body = redirect ? new byte[0] : "ok".getBytes(StandardCharsets.UTF_8);
                                 java.io.OutputStream os = s.getOutputStream();
-                                os.write(
-                                    ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n").getBytes(
-                                            StandardCharsets.UTF_8
-                                        )
-                                );
+                                String status = redirect ? "302 Found" : "200 OK";
+                                String location = redirect ? "Location: /\r\n" : "";
+                                os.write(("HTTP/1.1 " + status + "\r\n" + location +
+                                    "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                                 os.write(body);
                                 os.flush();
                                 s.close();
@@ -761,6 +780,31 @@ public final class JVMReachAllMain {
                     )
                         .body()
                         .close();
+                } catch (Throwable ignored) {}
+                try {
+                    await(
+                        platform.httpRequest(
+                            "POST",
+                            "http://127.0.0.1:" + port + "/",
+                            "byte-array".getBytes(StandardCharsets.UTF_8),
+                            Duration.ofSeconds(5),
+                            Map.of("X-Reach-All", "byte-array")
+                        )
+                    );
+                } catch (Throwable ignored) {}
+                try {
+                    await(
+                        platform.httpRequest(
+                            "POST",
+                            "http://127.0.0.1:" + port + "/",
+                            ByteBuffer.wrap("byte-buffer".getBytes(StandardCharsets.UTF_8)),
+                            Duration.ofSeconds(5),
+                            Map.of("X-Reach-All", "byte-buffer")
+                        )
+                    );
+                } catch (Throwable ignored) {}
+                try {
+                    await(platform.httpRequest("GET", "http://127.0.0.1:" + port + "/redirect", Duration.ofSeconds(5), null));
                 } catch (Throwable ignored) {}
                 return null;
             }
@@ -859,7 +903,9 @@ public final class JVMReachAllMain {
             "org.ngengine.platform.jvm.JVMNGEAllocator",
             "org.ngengine.platform.jvm.JVMNGEAllocatorGuard",
             "org.ngengine.platform.jvm.JVMRTCTransport",
+            "org.ngengine.platform.jvm.STUNChecker",
             "org.ngengine.platform.jvm.JVMWebsocketTransport",
+            "org.ngengine.platform.jvm.JVMNetworkSecurity",
             "org.ngengine.platform.jvm.FileSystemVStore",
             "org.ngengine.platform.jvm.Point",
             "org.ngengine.platform.jvm.Schnorr",
@@ -890,7 +936,7 @@ public final class JVMReachAllMain {
                     Class<?> fsClass = Class.forName("org.ngengine.platform.jvm.FileSystemVStore");
                     java.lang.reflect.Constructor<?> ctor = fsClass.getDeclaredConstructor(java.nio.file.Path.class);
                     ctor.setAccessible(true);
-                    java.nio.file.Path tmp = java.nio.file.Files.createTempDirectory("nge-reachall");
+                    java.nio.file.Path tmp = newScratchDirectory("reflect-filesystem-");
                     Object fs = ctor.newInstance(tmp);
                     java.lang.reflect.Method writeMeth = fsClass.getDeclaredMethod("write", java.lang.String.class);
                     writeMeth.setAccessible(true);
@@ -997,7 +1043,7 @@ public final class JVMReachAllMain {
             "direct-invoke-filesystemvstore",
             () -> {
                 try {
-                    java.nio.file.Path tmp = java.nio.file.Files.createTempDirectory("nge-reachall");
+                    java.nio.file.Path tmp = newScratchDirectory("direct-filesystem-");
                     FileSystemVStore fs = new FileSystemVStore(tmp);
                     org.ngengine.platform.AsyncTask<java.io.OutputStream> outTask = fs.write("direct.txt");
                     try {
@@ -1132,6 +1178,20 @@ public final class JVMReachAllMain {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static Path newScratchDirectory(String prefix) throws java.io.IOException {
+        return Files.createTempDirectory(scratchDirectory, prefix);
+    }
+
+    private static void deleteScratchDirectory(Path root) {
+        try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (java.io.IOException ignored) {}
+            });
+        } catch (java.io.IOException ignored) {}
     }
 
     private interface ThrowingSupplier<T> {
