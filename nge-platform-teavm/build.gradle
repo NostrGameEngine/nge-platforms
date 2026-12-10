@@ -1,5 +1,10 @@
 buildscript {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
     dependencies {
+        classpath "com.github.node-gradle:gradle-node-plugin:7.1.0"
         constraints {
             // The Node Gradle plugin uses Jackson 2 during the build, not in the published library.
             classpath "com.fasterxml.jackson.core:jackson-core:2.18.11"
@@ -11,9 +16,10 @@ buildscript {
 plugins {
     id 'java-library'
     id "war"
-    id "org.ngengine.teavm" version "0.16.0-SNAPSHOT"
-    id "com.github.node-gradle.node" version "7.1.0" 
+    alias(libs.plugins.teavm)
 }
+
+apply plugin: "com.github.node-gradle.node"
 
 repositories {
     mavenCentral()
@@ -25,9 +31,9 @@ dependencies {
     testImplementation platform("org.eclipse.jetty:jetty-bom:12.1.10")
     testImplementation platform("org.eclipse.jetty.ee10:jetty-ee10-bom:12.1.10")
     testImplementation platform("tools.jackson:jackson-bom:3.1.7")
-    testImplementation "org.ngengine:teavm-junit:0.16.0-SNAPSHOT"
-    testImplementation "org.ngengine:teavm-core:0.16.0-SNAPSHOT"
-    compileOnly "org.ngengine:teavm-core:0.16.0-SNAPSHOT"
+    testImplementation libs.teavmJunit
+    testImplementation libs.teavmCore
+    compileOnly libs.teavmCore
  
     api project(':nge-platform-common')
     testImplementation teavm.libs.jsoApis
