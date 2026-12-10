@@ -119,7 +119,7 @@ final class TeaVMJsonObject extends JsonObject {
     private static final class StringRows extends AbstractList<List<String>> implements RandomAccess, Serializable {
 
         private static final long serialVersionUID = 1L;
-        private final JSObject rows;
+        private final transient JSObject rows;
         private final int size;
         private transient StringRow[] cache;
 
@@ -152,7 +152,7 @@ final class TeaVMJsonObject extends JsonObject {
         private static final long serialVersionUID = 1L;
         private static final int MAX_CACHED_CELLS = 64;
         private static final int MAX_CACHED_CHARACTERS = 4096;
-        private final JSObject row;
+        private final transient JSObject row;
         private final int size;
         private transient String[] values;
         private transient boolean firstCellRead;
@@ -200,7 +200,7 @@ final class TeaVMJsonObject extends JsonObject {
     private static final class WasmStringRows extends AbstractList<List<String>> implements RandomAccess, Serializable {
 
         private static final long serialVersionUID = 1L;
-        private final JSObject rows;
+        private final transient JSObject rows;
         private final int size;
         private transient WasmStringRow[] cache;
 
@@ -233,7 +233,7 @@ final class TeaVMJsonObject extends JsonObject {
         private static final long serialVersionUID = 1L;
         private static final int MAX_CACHED_CELLS = 64;
         private static final int MAX_CACHED_CHARACTERS = 4096;
-        private final JSObject row;
+        private final transient JSObject row;
         private final int size;
         private transient String[] values;
         private transient int reads;
