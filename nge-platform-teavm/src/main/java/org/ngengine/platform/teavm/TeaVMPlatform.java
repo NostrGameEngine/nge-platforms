@@ -291,7 +291,7 @@ public class TeaVMPlatform extends NGEPlatform {
         }
 
         int recoveryId = recovered[0] & 0xFF;
-        if (recoveryId < 0 || recoveryId > 3) {
+        if (recoveryId > 3) {
             throw new IllegalArgumentException("recoveryId must be in [0..3]");
         }
 
