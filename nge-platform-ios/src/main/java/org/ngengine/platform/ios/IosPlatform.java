@@ -154,7 +154,7 @@ public class IosPlatform extends NGEPlatform {
         }
     }
 
-    private static SecureRandom getSecureRandom() {
+    static SecureRandom getSecureRandom() {
         return SecureRandomHolder.INSTANCE;
     }
 

@@ -39,7 +39,6 @@ import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.ByteBuffer;
-import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32;
@@ -69,7 +68,7 @@ final class STUNChecker {
             ) return false;
 
             byte[] request = new byte[20];
-            new SecureRandom().nextBytes(request);
+            JVMAsyncPlatform.getSecureRandom().nextBytes(request);
             ByteBuffer.wrap(request).putShort((short) 0x0001).putShort((short) 0).putInt(MAGIC_COOKIE);
             for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
                 if (Thread.currentThread().isInterrupted()) return false;
