@@ -667,17 +667,13 @@ public class JVMAsyncPlatform extends NGEPlatform {
 
     @Override
     public byte[] chacha20(byte[] key, byte[] nonce, byte[] padded, boolean forEncryption) {
+        if (key == null || key.length != 32) throw new IllegalArgumentException("ChaCha20 key must be 32 bytes");
+        if (nonce == null || nonce.length != 12) throw new IllegalArgumentException("ChaCha20 nonce must be 12 bytes");
         if (!getMemoryLimits().checkForKeys(key.length)) throw new IllegalArgumentException("Input exceeds buffer limits");
         if (!getMemoryLimits().checkForKeys(nonce.length)) throw new IllegalArgumentException("Input exceeds buffer limits");
         if (!getMemoryLimits().checkForData(padded.length)) throw new IllegalArgumentException("Input exceeds buffer limits");
 
         try {
-            if (key == null || key.length != 32) {
-                throw new IllegalArgumentException("ChaCha20 key must be 32 bytes");
-            }
-            if (nonce == null || nonce.length != 12) {
-                throw new IllegalArgumentException("ChaCha20 nonce must be 12 bytes");
-            }
             ChaCha7539Engine engine = new ChaCha7539Engine();
             ParametersWithIV params = new ParametersWithIV(new KeyParameter(key), nonce);
             engine.init(forEncryption, params);
