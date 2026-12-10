@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -161,15 +162,36 @@ class Util {
         Path baseReal = basePath.toRealPath();
         Path candidate = baseReal.resolve(path).normalize();
 
-        if (!candidate.startsWith(baseReal)) throw new IOException("Traversal detected");
+        if (candidate.equals(baseReal) || !candidate.startsWith(baseReal)) throw new IOException("Traversal detected");
 
-        if (create) {
-            Files.createDirectories(candidate.getParent());
-        } else if (!Files.isRegularFile(candidate)) {
+        if (!create) {
+            Path real = candidate.toRealPath();
+            // Preserve the lexical leaf so deleting an in-store alias deletes the alias, not its target.
+            if (real.startsWith(baseReal) && Files.isRegularFile(real)) return candidate;
             throw new IOException("File not found: " + path);
         }
 
-        return candidate;
+        // Check each existing directory before creating anything below it.
+        Path parent = baseReal;
+        if (!baseReal.equals(candidate.getParent())) {
+            for (Path name : baseReal.relativize(candidate.getParent())) {
+                Path next = parent.resolve(name);
+                try {
+                    Files.createDirectory(next);
+                } catch (FileAlreadyExistsException existing) {
+                    // Resolve existing directories, including links, before continuing.
+                }
+                parent = next.toRealPath();
+                if (!parent.startsWith(baseReal) || !Files.isDirectory(parent)) {
+                    throw new IOException("Invalid store directory: " + name);
+                }
+            }
+        }
+        Path target = parent.resolve(candidate.getFileName());
+        if (Files.isSymbolicLink(target) && !target.toRealPath().startsWith(baseReal)) {
+            throw new IOException("Store file points outside its base directory");
+        }
+        return target;
     }
 
     public static Path getSystemCachePath(String appName) {

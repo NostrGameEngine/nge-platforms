@@ -108,8 +108,24 @@ public class FileSystemVStoreCreateTest {
             Path link = base.resolve("alias"); Files.createSymbolicLink(link, target.getFileName());
             assertFalse(store.createIfAbsent("alias", value(32, 8)).await());
             assertTrue(Files.isSymbolicLink(link)); assertArrayEquals(original, Files.readAllBytes(target));
+            store.delete("alias").await();
+            assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS));
+            assertArrayEquals(original, Files.readAllBytes(target));
         }
         assertNoTemporary(base);
+    }
+
+    @Test(timeout = 5000)
+    public void storePathsStayWithinTheCanonicalBase() throws Exception {
+        Path base = temporary.newFolder("confined").toPath();
+        Path other = temporary.newFolder("outside").toPath();
+        assertThrows(IOException.class, () -> Util.safePath(base, ".", true));
+        assertEquals(base.toRealPath().resolve("nested/value"), Util.safePath(base, "nested/value", true));
+        if (base.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.createSymbolicLink(base.resolve("redirected"), other);
+            assertThrows(IOException.class, () -> Util.safePath(base, "redirected/child/value", true));
+            assertFalse(Files.exists(other.resolve("child")));
+        }
     }
 
     @Test(timeout = 5000)
