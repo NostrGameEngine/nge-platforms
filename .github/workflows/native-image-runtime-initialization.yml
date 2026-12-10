@@ -48,10 +48,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Set up GraalVM 25.1
+      - name: Set up GraalVM for JDK 25
         uses: graalvm/setup-graalvm@v1
         with:
-          version: '25.1'
+          java-version: '25'
           distribution: 'graalvm'
           github-token: ${{ secrets.GITHUB_TOKEN }}
           cache: 'gradle'
