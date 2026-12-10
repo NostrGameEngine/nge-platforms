@@ -2689,6 +2689,28 @@
             ]
         },
         {
+            "type": "com.sun.crypto.provider.ML_KEM_Impls$KF3",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "com.sun.crypto.provider.ML_KEM_Impls$KF5",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
             "type": "com.sun.crypto.provider.TlsKeyMaterialGenerator",
             "methods": [
                 {
