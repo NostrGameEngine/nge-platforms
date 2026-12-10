@@ -1,6 +1,8 @@
 package org.ngengine.platform.android;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
 import java.io.File;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -1059,27 +1061,9 @@ public class AndroidThreadedPlatform extends NGEPlatform {
                 HttpURLConnection connection = null;
                 try {
                     connection = openHttpConnection(url, method, body, timeoutMs, headers);
-
-                    // Get response
-                    int statusCode = connection.getResponseCode();
-
-                    // Read response body
-                    InputStream data = statusCode >= 400
-                                ? connection.getErrorStream()
-                                : connection.getInputStream();
-
-                    // Get response headers
-                    Map<String, List<String>> responseHeaders = new HashMap<>();
-                    for (Map.Entry<String, List<String>> entry : connection.getHeaderFields().entrySet()) {
-                        if (entry.getKey() != null) {
-                            responseHeaders.put(entry.getKey(), entry.getValue());
-                        }
-                    }
-
-                    // Create response object based on status code
-                    boolean success = statusCode >= 200 && statusCode < 300;
-                    NGEHttpResponseStream response = new NGEHttpResponseStream(statusCode, responseHeaders, data, success);
+                    NGEHttpResponseStream response = openStreamResponse(connection);
                     res.accept(response);
+                    connection = null;
 
                 } catch (Exception e) {
                     rej.accept(e);
@@ -1091,6 +1075,37 @@ public class AndroidThreadedPlatform extends NGEPlatform {
                 return null;
             });
         });
+    }
+
+    // On success the body owns the connection; on failure ownership stays with the caller.
+    static NGEHttpResponseStream openStreamResponse(HttpURLConnection connection) throws IOException {
+        int statusCode = connection.getResponseCode();
+        Map<String, List<String>> responseHeaders = new HashMap<>();
+        for (Map.Entry<String, List<String>> entry : connection.getHeaderFields().entrySet()) {
+            if (entry.getKey() != null) responseHeaders.put(entry.getKey(), entry.getValue());
+        }
+        InputStream data = statusCode >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        InputStream body;
+        if (data == null) {
+            connection.disconnect();
+            body = new ByteArrayInputStream(new byte[0]);
+        } else {
+            body = new FilterInputStream(data) {
+                private boolean closed;
+
+                @Override
+                public synchronized void close() throws IOException {
+                    if (closed) return;
+                    closed = true;
+                    try {
+                        super.close();
+                    } finally {
+                        connection.disconnect();
+                    }
+                }
+            };
+        }
+        return new NGEHttpResponseStream(statusCode, responseHeaders, body, statusCode >= 200 && statusCode < 300);
     }
     
     @Override
