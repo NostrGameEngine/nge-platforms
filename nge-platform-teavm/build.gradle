@@ -1,3 +1,13 @@
+buildscript {
+    dependencies {
+        constraints {
+            // The Node Gradle plugin uses Jackson 2 during the build, not in the published library.
+            classpath "com.fasterxml.jackson.core:jackson-core:2.18.11"
+            classpath "com.fasterxml.jackson.core:jackson-databind:2.18.11"
+        }
+    }
+}
+
 plugins {
     id 'java-library'
     id "war"
@@ -11,6 +21,10 @@ repositories {
 
 dependencies {
     testImplementation libs.junit4
+    // Keep the TeaVM browser test server's dependency families aligned.
+    testImplementation platform("org.eclipse.jetty:jetty-bom:12.1.10")
+    testImplementation platform("org.eclipse.jetty.ee10:jetty-ee10-bom:12.1.10")
+    testImplementation platform("tools.jackson:jackson-bom:3.1.7")
     testImplementation "org.ngengine:teavm-junit:0.16.0-SNAPSHOT"
     testImplementation "org.ngengine:teavm-core:0.16.0-SNAPSHOT"
     compileOnly "org.ngengine:teavm-core:0.16.0-SNAPSHOT"
