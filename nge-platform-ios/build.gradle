@@ -21,6 +21,7 @@ dependencies {
     implementation libs.libdatachannelJava
     implementation(libdatachannelJavaIosOverride ?: libs.libdatachannelJavaIos)
     implementation libs.libjgliosCoreIos
+    implementation libs.okhttp
     implementation libs.saferalloc
     implementation libs.saferallocNativesIos
 }
