@@ -44,9 +44,8 @@ public class TeaVMReadableStreamWrapperInputStream extends InputStream {
 
     private final ReadableStream stream;
     private ReadableStreamDefaultReader reader;
-    private Int8Array buffer = null;
+    private byte[] buffer;
     private int bufferPos = 0;
-    private int bufferLength = 0;
     private boolean done = false;
     private boolean closed = false;
 
@@ -59,10 +58,6 @@ public class TeaVMReadableStreamWrapperInputStream extends InputStream {
             reader = stream.getReader();
         }
         return reader;
-    }
-
-    private ReadableStreamReadResult fetch() {
-        return readStream(getReader());
     }
 
     @Async
@@ -79,7 +74,6 @@ public class TeaVMReadableStreamWrapperInputStream extends InputStream {
         done = true;
         buffer = null;
         bufferPos = 0;
-        bufferLength = 0;
         if (reader == null) return;
         try {
             reader.cancel(JSString.valueOf("Closed"));
@@ -92,9 +86,7 @@ public class TeaVMReadableStreamWrapperInputStream extends InputStream {
     @Override
     public int read() throws IOException {
         if (!ensureBuffer()) return -1;
-        int v = buffer.get(bufferPos) & 0xFF;
-        bufferPos++;
-        return v;
+        return buffer[bufferPos++] & 0xFF;
     }
 
     @Override
@@ -106,40 +98,32 @@ public class TeaVMReadableStreamWrapperInputStream extends InputStream {
         if (length == 0) return 0;
         if (!ensureBuffer()) return -1;
 
-        int count = Math.min(length, bufferLength - bufferPos);
-        int end = bufferPos + count;
-        int outputPos = offset;
-        while (bufferPos < end) {
-            output[outputPos++] = buffer.get(bufferPos++);
-        }
+        int count = Math.min(length, buffer.length - bufferPos);
+        System.arraycopy(buffer, bufferPos, output, offset, count);
+        bufferPos += count;
         return count;
     }
 
     @Override
     public int available() {
-        return buffer == null ? 0 : Math.max(0, bufferLength - bufferPos);
+        return buffer == null ? 0 : buffer.length - bufferPos;
     }
 
     private boolean ensureBuffer() throws IOException {
         if (closed) throw new IOException("Stream is closed");
         if (done) return false;
         try {
-            while (buffer == null || bufferPos >= bufferLength) {
-                ReadableStreamReadResult r = fetch();
+            while (buffer == null || bufferPos >= buffer.length) {
+                ReadableStreamReadResult r = readStream(getReader());
+                bufferPos = 0;
                 if (r.isDone()) {
                     done = true;
                     buffer = null;
-                    bufferPos = 0;
-                    bufferLength = 0;
                     return false;
                 }
                 Int8Array val = r.getValue();
-                if (val != null) {
-                    bufferLength = val.getLength();
-                    buffer = val;
-                }
-
-                bufferPos = 0;
+                // One copy per chunk, rather than a JS call for each byte the consumer reads.
+                buffer = val != null ? val.copyToJavaArray() : null;
             }
             return true;
         } catch (Exception e) {

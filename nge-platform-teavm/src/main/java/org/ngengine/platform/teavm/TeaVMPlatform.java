@@ -190,9 +190,9 @@ public class TeaVMPlatform extends NGEPlatform {
     )
     private static native void releaseParsedTree(JSObject root);
 
-    @SuppressWarnings("unchecked")
     static Map<String, List<String>> normalizeHttpHeaders(String jsonHeaders) {
-        Map<String, Object> rawHeaders = NGEPlatform.get().fromJSON(jsonHeaders, Map.class);
+        // Fetch calls this from a native callback, where cooperative JSON conversion cannot yield.
+        Map<String, Object> rawHeaders = TeaVMJsConverter.toJavaMap((JSObject) TeaVMBinds.fromJSON(jsonHeaders));
         Map<String, List<String>> out = new LinkedHashMap<>();
         if (rawHeaders == null) {
             return out;
@@ -205,7 +205,7 @@ public class TeaVMPlatform extends NGEPlatform {
             Object value = entry.getValue();
             List<String> values = new ArrayList<>();
             if (value instanceof List) {
-                for (Object item : (List<Object>) value) {
+                for (Object item : (List<?>) value) {
                     if (item != null) {
                         values.add(String.valueOf(item));
                     }

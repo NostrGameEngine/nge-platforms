@@ -30,9 +30,12 @@
  */
 package org.ngengine.platform.teavm;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -42,7 +45,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.ngengine.platform.NGEPlatform;
 import org.teavm.jso.JSBody;
+import org.teavm.jso.JSFunctor;
 import org.teavm.jso.JSObject;
+import org.teavm.jso.streams.ReadableStream;
 import org.teavm.junit.JsModuleTest;
 import org.teavm.junit.ServeJS;
 import org.teavm.junit.SkipJVM;
@@ -52,6 +57,56 @@ import org.teavm.junit.TeaVMTestRunner;
 @JsModuleTest
 @SkipJVM
 public class TeaVMJsConverterTest {
+
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void httpHeadersDoNotYieldInsideNativeCallbacks() {
+        Thread thread = Thread.currentThread();
+        String oldName = thread.getName();
+        thread.setName("TeaVM Executor");
+        try {
+            runCallback(() -> {
+                for (int i = 0; i < 200; i++) {
+                    assertEquals(
+                        Map.of("content-type", List.of("text/plain"), "vary", List.of("origin", "accept")),
+                        TeaVMPlatform.normalizeHttpHeaders(
+                            "{\"content-type\":\"text/plain\",\"vary\":[\"origin\",\"accept\"]}"
+                        )
+                    );
+                }
+            });
+        } finally {
+            thread.setName(oldName);
+        }
+    }
+
+    @JSFunctor
+    private interface NativeCallback extends JSObject {
+        void run();
+    }
+
+    @JSBody(params = "callback", script = "callback();")
+    private static native void runCallback(NativeCallback callback);
+
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void httpBodySkipsEmptyChunksAndPreservesUnsignedBytes() throws IOException {
+        var stream = new TeaVMReadableStreamWrapperInputStream(responseBody());
+        try (stream) {
+            assertEquals(255, stream.read());
+            assertEquals(1, stream.available());
+            var output = new byte[4];
+            assertEquals(1, stream.read(output, 1, 2));
+            assertEquals(2, stream.read(output, 2, 2));
+            assertArrayEquals(new byte[] { 0, (byte) 128, 3, 4 }, output);
+            assertEquals(-1, stream.read());
+        }
+        assertThrows(IOException.class, stream::read);
+    }
+
+    @JSBody(script = "return new ReadableStream({ start(c) { c.enqueue(new Uint8Array()); "
+        + "c.enqueue(new Uint8Array([255, 128])); c.enqueue(new Uint8Array([3, 4])); c.close(); } });")
+    private static native ReadableStream responseBody();
 
     @Test
     @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
