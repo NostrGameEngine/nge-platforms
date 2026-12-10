@@ -1,30 +1,6 @@
 {
     "reflection": [
         {
-            "methods": [{"name": "<init>", "parameterTypes": []}],
-            "type": "org.bouncycastle.jcajce.provider.asymmetric.CMCE$Mappings"
-        },
-        {
-            "methods": [{"name": "<init>", "parameterTypes": []}],
-            "type": "org.bouncycastle.jcajce.provider.asymmetric.CompositeKEMs$Mappings"
-        },
-        {
-            "methods": [{"name": "<init>", "parameterTypes": []}],
-            "type": "org.bouncycastle.jcajce.provider.asymmetric.FrodoKEM$Mappings"
-        },
-        {
-            "methods": [{"name": "<init>", "parameterTypes": []}],
-            "type": "org.bouncycastle.jcajce.provider.symmetric.ARGON2$Mappings"
-        },
-        {
-            "methods": [{"name": "<init>", "parameterTypes": []}],
-            "type": "org.bouncycastle.jcajce.provider.symmetric.LEA$Mappings"
-        },
-        {
-            "methods": [{"name": "<init>", "parameterTypes": []}],
-            "type": "org.bouncycastle.jcajce.provider.symmetric.XChaCha$Mappings"
-        },
-        {
             "allPublicConstructors": true,
             "type": "org.bouncycastle.jcajce.provider.drbg.DRBG$Default"
         },
@@ -929,6 +905,17 @@
                     ]
                 }
             ],
+            "type": "org.bouncycastle.jcajce.provider.asymmetric.CMCE$Mappings"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ],
             "type": "org.bouncycastle.jcajce.provider.asymmetric.COMPOSITE$Mappings"
         },
         {
@@ -941,6 +928,17 @@
                 }
             ],
             "type": "org.bouncycastle.jcajce.provider.asymmetric.CONTEXT$Mappings"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ],
+            "type": "org.bouncycastle.jcajce.provider.asymmetric.CompositeKEMs$Mappings"
         },
         {
             "methods": [
@@ -1062,6 +1060,17 @@
                 }
             ],
             "type": "org.bouncycastle.jcajce.provider.asymmetric.Falcon$Mappings"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ],
+            "type": "org.bouncycastle.jcajce.provider.asymmetric.FrodoKEM$Mappings"
         },
         {
             "methods": [
@@ -1567,6 +1576,17 @@
                     ]
                 }
             ],
+            "type": "org.bouncycastle.jcajce.provider.symmetric.ARGON2$Mappings"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ],
             "type": "org.bouncycastle.jcajce.provider.symmetric.ARIA$Mappings"
         },
         {
@@ -1744,6 +1764,17 @@
                 }
             ],
             "type": "org.bouncycastle.jcajce.provider.symmetric.IDEA$Mappings"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ],
+            "type": "org.bouncycastle.jcajce.provider.symmetric.LEA$Mappings"
         },
         {
             "methods": [
@@ -2019,6 +2050,17 @@
                 }
             ],
             "type": "org.bouncycastle.jcajce.provider.symmetric.VMPCKSA3$Mappings"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ],
+            "type": "org.bouncycastle.jcajce.provider.symmetric.XChaCha$Mappings"
         },
         {
             "methods": [
@@ -3061,6 +3103,17 @@
             "type": "jdk.internal.misc.Unsafe"
         },
         {
+            "type": "org.bouncycastle.jcajce.provider.asymmetric.CMCE$Mappings",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.bouncycastle.jcajce.provider.asymmetric.COMPOSITE$Mappings",
             "methods": [
                 {
@@ -3073,6 +3126,17 @@
         },
         {
             "type": "org.bouncycastle.jcajce.provider.asymmetric.CONTEXT$Mappings",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.bouncycastle.jcajce.provider.asymmetric.CompositeKEMs$Mappings",
             "methods": [
                 {
                     "name": "<init>",
@@ -3194,6 +3258,17 @@
         },
         {
             "type": "org.bouncycastle.jcajce.provider.asymmetric.Falcon$Mappings",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.bouncycastle.jcajce.provider.asymmetric.FrodoKEM$Mappings",
             "methods": [
                 {
                     "name": "<init>",
@@ -3724,6 +3799,17 @@
             ]
         },
         {
+            "type": "org.bouncycastle.jcajce.provider.symmetric.ARGON2$Mappings",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.bouncycastle.jcajce.provider.symmetric.ARIA$Mappings",
             "methods": [
                 {
@@ -3901,6 +3987,17 @@
         },
         {
             "type": "org.bouncycastle.jcajce.provider.symmetric.IDEA$Mappings",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.bouncycastle.jcajce.provider.symmetric.LEA$Mappings",
             "methods": [
                 {
                     "name": "<init>",
@@ -4176,6 +4273,17 @@
         },
         {
             "type": "org.bouncycastle.jcajce.provider.symmetric.VMPCKSA3$Mappings",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.bouncycastle.jcajce.provider.symmetric.XChaCha$Mappings",
             "methods": [
                 {
                     "name": "<init>",
@@ -4693,6 +4801,29 @@
                     ]
                 },
                 {
+                    "name": "redirectRetrievalDropsTheBodyAndMethodPreservingRedirectKeepsIt",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "redirectedLoopbackUrlsAreAllowedInTestConfiguration",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.JVMAsyncPlatformRedirectTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
                     "name": "redirectedLoopbackUrlsAreAllowedInTestConfiguration",
                     "parameterTypes": [
                         
@@ -4722,6 +4853,89 @@
             "fields": [
                 {
                     "name": "platform"
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.NGEUtilsSafetyTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "followsOnlySupportedHttpRedirectStatuses",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "httpOriginsIncludeSchemeHostAndEffectivePort",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "inheritedStringLimitRespectsCustomPolicyHook",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "safeByteArraySupportsDirectByteBufferWithoutArray",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "safeCollectionOfStringArraySanitizesMixedList",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "safeDoublePreservesNaNAndInfinityMappings",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "safeFloatPreservesNaNAndInfinityMappings",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "safeFloatRejectsFiniteDoubleOverflowToInfinity",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "safeLongBigIntegerOutOfRangeThrows",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "safeStringArrayHandlesNullEntries",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "selectsTheHttpMethodForEachRedirect",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "stringMemoryLimitsPreserveBoundariesWithoutOverflow",
+                    "parameterTypes": [
+                        
+                    ]
                 }
             ]
         },
@@ -5291,6 +5505,112 @@
                     ]
                 },
                 {
+                    "name": "failedReplacingWriteRemovesItsTemporaryFile",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "forceFailureAfterPublicationPreservesCompleteWinnerAndCleansTemporary",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "forceFailureBeforePublicationCreatesNoTargetOrTemporary",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "independentProvidersElectOneCompleteWinnerAndReuseItAcrossReopen",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "publicQueueSnapshotsBeforeDispatchAndErasesOnlyAfterCompletion",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "publicationIoErrorIsNotExistenceAndOnlyOwnTemporaryIsCleaned",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "rejectedJvmSubmissionSettlesPublicTaskErasesSnapshotsAndAdvancesQueue",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "shutdownAfterPublicationStillForwardsCompletionAndErasesOnlySettledSnapshots",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "storePathsStayWithinTheCanonicalBase",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "unsupportedHardLinkNeverFallsBackToReplacingMove",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.FileSystemVStoreCreateTest",
+            "fields": [
+                {
+                    "name": "temporary"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "backendFailureErasesPrivateSnapshotAndPreservesCallerAndError",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "cancelledCallerViewDoesNotEraseOrAbortPrivatePublication",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "defaultBackendRefusesUnsupportedAndBoundsAreCheckedBeforeDispatch",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "directJvmProviderSnapshotsCallerBeforeAsynchronousWrite",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "existingValueDirectoryAndSymlinkAreNeverReplaced",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
                     "name": "forceFailureAfterPublicationPreservesCompleteWinnerAndCleansTemporary",
                     "parameterTypes": [
                         
@@ -5336,6 +5656,36 @@
                     "name": "unsupportedHardLinkNeverFallsBackToReplacingMove",
                     "parameterTypes": [
                         
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.JVMAsyncPlatform",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "buildRedirectRequest",
+                    "parameterTypes": [
+                        "java.net.http.HttpRequest",
+                        "java.net.URI",
+                        "int"
+                    ]
+                },
+                {
+                    "name": "buildValidatedRedirectRequest",
+                    "parameterTypes": [
+                        "java.net.http.HttpRequest",
+                        "java.net.http.HttpResponse",
+                        "byte[]",
+                        "java.util.Map",
+                        "java.time.Duration",
+                        "int"
                     ]
                 }
             ]
