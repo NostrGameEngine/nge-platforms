@@ -41,10 +41,12 @@ import org.teavm.junit.JsModuleTest;
 import org.teavm.junit.ServeJS;
 import org.teavm.junit.SkipJVM;
 import org.teavm.junit.SkipPlatform;
+import org.teavm.junit.AsyncEnabled;
 import org.teavm.junit.TeaVMTestRunner;
 import org.teavm.junit.TestPlatform;
 
 @RunWith(TeaVMTestRunner.class)
+@AsyncEnabled
 @JsModuleTest
 @SkipJVM
 public class TeaVMPromiseAwaitTest {

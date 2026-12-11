@@ -79,19 +79,26 @@ final class IosNetworkSecurity {
         if (ALLOW_PRIVATE_NETWORKS.get()) {
             return;
         }
-        InetAddress[] addresses;
         try {
-            addresses = InetAddress.getAllByName(uri.getHost());
+            resolveAllowedAddresses(uri.getHost());
         } catch (UnknownHostException e) {
-            throw new IllegalArgumentException("Unable to resolve " + purpose + " URI host: " + uri.getHost(), e);
+            throw new IllegalArgumentException("Unable to use " + purpose + " URI host: " + uri.getHost(), e);
         }
+    }
+
+    static List<InetAddress> resolveAllowedAddresses(String hostname) throws UnknownHostException {
+        return validateResolvedAddresses(hostname, List.of(InetAddress.getAllByName(hostname)));
+    }
+
+    static List<InetAddress> validateResolvedAddresses(String hostname, List<InetAddress> addresses) throws UnknownHostException {
+        if (addresses.isEmpty()) throw new UnknownHostException("No addresses for " + hostname);
+        if (ALLOW_PRIVATE_NETWORKS.get()) return addresses;
         for (InetAddress address : addresses) {
             if (isBlockedAddress(address)) {
-                throw new IllegalArgumentException(
-                    purpose + " URI host resolves to a private or local address: " + uri.getHost()
-                );
+                throw new UnknownHostException("URI host resolves to a private or local address: " + hostname);
             }
         }
+        return addresses;
     }
 
     static boolean isPrivateOrLocalAddress(InetAddress address) {

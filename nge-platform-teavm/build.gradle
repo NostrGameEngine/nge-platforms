@@ -1,5 +1,10 @@
 buildscript {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
     dependencies {
+        classpath "com.github.node-gradle:gradle-node-plugin:7.1.0"
         constraints {
             // The Node Gradle plugin uses Jackson 2 during the build, not in the published library.
             classpath "com.fasterxml.jackson.core:jackson-core:2.18.11"
@@ -11,9 +16,10 @@ buildscript {
 plugins {
     id 'java-library'
     id "war"
-    id "org.ngengine.teavm" version "0.16.0-SNAPSHOT"
-    id "com.github.node-gradle.node" version "7.1.0" 
+    alias(libs.plugins.teavm)
 }
+
+apply plugin: "com.github.node-gradle.node"
 
 repositories {
     mavenCentral()
@@ -25,9 +31,9 @@ dependencies {
     testImplementation platform("org.eclipse.jetty:jetty-bom:12.1.10")
     testImplementation platform("org.eclipse.jetty.ee10:jetty-ee10-bom:12.1.10")
     testImplementation platform("tools.jackson:jackson-bom:3.1.7")
-    testImplementation "org.ngengine:teavm-junit:0.16.0-SNAPSHOT"
-    testImplementation "org.ngengine:teavm-core:0.16.0-SNAPSHOT"
-    compileOnly "org.ngengine:teavm-core:0.16.0-SNAPSHOT"
+    testImplementation libs.teavmJunit
+    testImplementation libs.teavmCore
+    compileOnly libs.teavmCore
  
     api project(':nge-platform-common')
     testImplementation teavm.libs.jsoApis
@@ -80,17 +86,43 @@ java {
     }
 }
 
-tasks.named('test') {
-    useJUnit()
-    // Compile every TeaVM JUnit test through both browser backends. TeaVM
-    // Keep the target properties explicit so local and CI runs compile the
-    // same parity suite through both browser backends.
-    systemProperty 'teavm.junit.target', "${buildDir}/js-tests"
-    systemProperty 'teavm.junit.js', 'true'
-    systemProperty 'teavm.junit.js.runner', System.getProperty('teavm.junit.js.runner', 'browser-chrome')
-    systemProperty 'teavm.junit.wasm-gc', 'true'
-    systemProperty 'teavm.junit.wasm-gc.runner', System.getProperty('teavm.junit.wasm-gc.runner', 'browser-chrome')
-    doFirst {
+def mokaWasmGcSuites = [
+    'org.ngengine.platform.teavm.TeaVMBackendParityTest',
+    'org.ngengine.platform.teavm.TeaVMJsConverterTest'
+]
+def mokaWasmGcVersion = libs.versions.mokavm.get()
+
+// Upstream 0.17.1 can suspend recursively when a WasmGC Fiber grows its stack.
+// Only these failing suites use MokaVM, and only on their WasmGC test classpath.
+def mokaWasmGcRuntime = configurations.register('mokaWasmGcRuntime') {
+    canBeConsumed = false
+    canBeResolved = true
+    extendsFrom(configurations.testImplementation, configurations.testRuntimeOnly)
+    attributes {
+        def standardAttributes = configurations.testRuntimeClasspath.attributes
+        standardAttributes.keySet().each { key -> attribute(key, standardAttributes.getAttribute(key)) }
+    }
+    resolutionStrategy.dependencySubstitution {
+        all { substitution ->
+            def requested = substitution.requested
+            if (requested instanceof org.gradle.api.artifacts.component.ModuleComponentSelector
+                && requested.group == 'org.teavm' && requested.module.startsWith('teavm-')) {
+                substitution.useTarget("org.ngengine:mokavm-${requested.module.substring(6)}:${mokaWasmGcVersion}",
+                    'Use the fixed Fiber runtime for the affected WasmGC suites only')
+            }
+        }
+    }
+}
+
+def configureBrowserTests = { Test task, String backend, String outputDirectory ->
+    task.useJUnit()
+    def output = layout.buildDirectory.dir(outputDirectory)
+    task.outputs.dir(output)
+    task.systemProperty 'teavm.junit.target', output.get().asFile.absolutePath
+    task.systemProperty 'teavm.junit.js', (backend == 'js').toString()
+    task.systemProperty 'teavm.junit.wasm-gc', (backend == 'wasm-gc').toString()
+    task.systemProperty "teavm.junit.${backend}.runner", System.getProperty("teavm.junit.${backend}.runner", 'browser-chrome')
+    task.doFirst {
         def jsModuleTests = [
             "TeaVMBackendParityTest",
             "TeaVMCompiledWasmInteropTest",
@@ -101,33 +133,51 @@ tasks.named('test') {
             "TeaVMPromiseAwaitTest",
             "TeaVMBindsAsyncTest"
         ]
-        ["js", "wasm-gc"].each { backend ->
-            jsModuleTests.each { testClass ->
-                file(
-                    "${buildDir}/js-tests/${backend}/org/ngengine/platform/teavm/${testClass}/org/ngengine/platform/teavm"
-                ).mkdirs()
-            }
+        jsModuleTests.each { testClass ->
+            output.get().file("${backend}/org/ngengine/platform/teavm/${testClass}/org/ngengine/platform/teavm").asFile.mkdirs()
         }
     }
-    testLogging {
+    task.testLogging {
         events "passed", "skipped", "failed"
         exceptionFormat "full"
     }
-    javaLauncher = javaToolchains.launcherFor {
+    task.javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(17)
         vendor = JvmVendorSpec.ADOPTIUM
     }
 }
 
+tasks.named('test', Test) {
+    configureBrowserTests(delegate, 'js', 'teavm-js-tests')
+}
+
+def upstreamWasmGcTest = tasks.register('upstreamWasmGcTest', Test) {
+    dependsOn tasks.named('testClasses')
+    shouldRunAfter tasks.named('test')
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    filter { mokaWasmGcSuites.each { excludeTestsMatching(it) } }
+    configureBrowserTests(delegate, 'wasm-gc', 'teavm-upstream-wasm-gc-tests')
+}
+
+def mokaWasmGcTest = tasks.register('mokaWasmGcTest', Test) {
+    dependsOn tasks.named('testClasses')
+    shouldRunAfter upstreamWasmGcTest
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.output + sourceSets.main.output + mokaWasmGcRuntime.get()
+    filter { mokaWasmGcSuites.each { includeTestsMatching(it) } }
+    configureBrowserTests(delegate, 'wasm-gc', 'teavm-moka-wasm-gc-tests')
+}
+
 tasks.register('teaVMBackendParity') {
     group = "verification"
     description = "Verifies that the TeaVM platform passes parity vectors as both JavaScript and WebAssembly GC"
-    dependsOn tasks.named('test')
+    dependsOn tasks.named('test'), upstreamWasmGcTest, mokaWasmGcTest
 
     doLast {
         def testPath = "org/ngengine/platform/teavm/TeaVMBackendParityTest"
-        def jsOutput = file("${buildDir}/js-tests/js/${testPath}/classTest.js")
-        def wasmOutput = file("${buildDir}/js-tests/wasm-gc/${testPath}/classTest.wasm")
+        def jsOutput = file("${buildDir}/teavm-js-tests/js/${testPath}/classTest.js")
+        def wasmOutput = file("${buildDir}/teavm-moka-wasm-gc-tests/wasm-gc/${testPath}/classTest.wasm")
         if (!jsOutput.isFile() || jsOutput.length() == 0) {
             throw new GradleException("TeaVM JavaScript parity artifact was not produced: ${jsOutput}")
         }

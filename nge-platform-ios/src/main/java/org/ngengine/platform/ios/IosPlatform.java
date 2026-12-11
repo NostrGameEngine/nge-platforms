@@ -35,15 +35,13 @@ import com.google.gson.GsonBuilder;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.lang.ref.Cleaner;
 import java.lang.ref.Cleaner.Cleanable;
 import java.math.BigInteger;
-import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.URI;
-import java.net.URL;
+import java.net.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
@@ -53,7 +51,6 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Enumeration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -73,6 +70,13 @@ import java.util.logging.Logger;
 import javax.crypto.Mac;
 import javax.crypto.NoSuchPaddingException;
 import javax.crypto.spec.SecretKeySpec;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okio.BufferedSink;
 import org.bouncycastle.crypto.BufferedBlockCipher;
 import org.bouncycastle.crypto.CipherParameters;
 import org.bouncycastle.crypto.InvalidCipherTextException;
@@ -1026,23 +1030,25 @@ public class IosPlatform extends NGEPlatform {
 
         return wrapPromise((res, rej) -> {
             executor.submit(() -> {
-                HttpURLConnection connection = null;
+                Response connection = null;
+                boolean handedOff = false;
                 try {
-                    connection = openHttpConnection(url, method, body, timeoutMs, headers);
-                    int statusCode = connection.getResponseCode();
-                    InputStream data = statusCode >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                    connection = openHttpConnection(url, method, body == null ? null : ByteBuffer.wrap(body), timeoutMs, headers);
+                    int statusCode = connection.code();
+                    ResponseBody responseBody = connection.body();
+                    InputStream data = responseBody == null ? InputStream.nullInputStream() : responseBody.byteStream();
                     NGEHttpResponseStream response = new NGEHttpResponseStream(
                         statusCode,
-                        responseHeaders(connection),
+                        connection.headers().toMultimap(),
                         data,
                         statusCode >= 200 && statusCode < 300
                     );
                     res.accept(response);
+                    handedOff = responseBody != null;
                 } catch (Exception e) {
                     rej.accept(e);
-                    if (connection != null) {
-                        connection.disconnect();
-                    }
+                } finally {
+                    if (!handedOff && connection != null) connection.close();
                 }
             });
         });
@@ -1085,24 +1091,18 @@ public class IosPlatform extends NGEPlatform {
 
         return wrapPromise((res, rej) -> {
             executor.submit(() -> {
-                HttpURLConnection connection = null;
-                try {
-                    connection = openHttpConnection(url, method, body, timeoutMs, headers);
-                    int statusCode = connection.getResponseCode();
-                    byte[] data = readHttpResponseBody(connection, statusCode);
+                try (Response connection = openHttpConnection(url, method, body, timeoutMs, headers)) {
+                    int statusCode = connection.code();
+                    byte[] data = readHttpResponseBody(connection.body());
                     NGEHttpResponse response = new NGEHttpResponse(
                         statusCode,
-                        responseHeaders(connection),
+                        connection.headers().toMultimap(),
                         data,
                         statusCode >= 200 && statusCode < 300
                     );
                     res.accept(response);
                 } catch (Exception e) {
                     rej.accept(e);
-                } finally {
-                    if (connection != null) {
-                        connection.disconnect();
-                    }
                 }
             });
         });
@@ -1114,44 +1114,43 @@ public class IosPlatform extends NGEPlatform {
         return millis > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) millis;
     }
 
-    private HttpURLConnection openHttpConnection(
-        String url,
-        String method,
-        byte[] body,
-        int timeoutMs,
-        Map<String, String> headers
-    ) throws Exception {
-        return openHttpConnection(url, method, body == null ? null : ByteBuffer.wrap(body), timeoutMs, headers);
+    private static final class HttpClientHolder {
+        private static final OkHttpClient INSTANCE = new OkHttpClient.Builder()
+            // Validate the addresses returned to the socket, not a separate DNS lookup.
+            .dns(IosNetworkSecurity::resolveAllowedAddresses)
+            // A proxy could resolve the destination itself, outside our address policy.
+            .proxy(Proxy.NO_PROXY)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build();
     }
 
-    private HttpURLConnection openHttpConnection(
+    private Response openHttpConnection(
         String url,
         String method,
         ByteBuffer body,
         int timeoutMs,
         Map<String, String> headers
     ) throws Exception {
-        String currentUrl = url;
+        URI requestUri = URI.create(url);
+        OkHttpClient client = HttpClientHolder.INSTANCE.newBuilder()
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .build();
         int redirects = 0;
         while (true) {
-            URI requestUri = URI.create(currentUrl);
-            URL requestUrl = requestUri.toURL();
-            HttpURLConnection connection = (HttpURLConnection) requestUrl.openConnection();
+            Request.Builder request = new Request.Builder()
+                .url(requestUri.toString())
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0 nostr4j/1.0");
+            applyHeaders(headers, request);
+            String requestMethod = method.toUpperCase(java.util.Locale.ROOT);
+            request.method(requestMethod, createRequestBody(requestMethod, body));
+            Response connection = client.newCall(request.build()).execute();
             boolean handoff = false;
             try {
-                connection.setRequestMethod(method.toUpperCase(java.util.Locale.ROOT));
-                connection.setConnectTimeout(timeoutMs);
-                connection.setReadTimeout(timeoutMs);
-                connection.setInstanceFollowRedirects(false);
-                connection.setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0 nostr4j/1.0"
-                );
-                applyHeaders(headers, connection);
-                writeRequestBody(connection, body);
-
-                int statusCode = connection.getResponseCode();
-                String location = NGEUtils.isHttpRedirectStatus(statusCode) ? connection.getHeaderField("Location") : null;
+                int statusCode = connection.code();
+                String location = NGEUtils.isHttpRedirectStatus(statusCode) ? connection.header("Location") : null;
                 if (location == null || location.isEmpty()) {
                     handoff = true;
                     return connection;
@@ -1164,42 +1163,42 @@ public class IosPlatform extends NGEPlatform {
                     body = null;
                 }
                 method = redirectMethod;
-                currentUrl = redirectUri.toString();
+                requestUri = redirectUri;
             } finally {
-                if (!handoff) connection.disconnect();
+                if (!handoff) connection.close();
             }
         }
     }
 
-    private void writeRequestBody(HttpURLConnection connection, ByteBuffer body) throws IOException {
+    private static RequestBody createRequestBody(String method, ByteBuffer body) {
         if (body == null || !body.hasRemaining()) {
-            return;
+            return switch (method) {
+                case "POST", "PUT", "PATCH", "PROPPATCH", "REPORT" -> RequestBody.create(new byte[0], null);
+                default -> null;
+            };
         }
 
-        connection.setDoOutput(true);
-        ByteBuffer source = body.duplicate();
-        try (OutputStream os = connection.getOutputStream()) {
-            if (source.hasArray()) {
-                os.write(source.array(), source.arrayOffset() + source.position(), source.remaining());
-            } else {
-                byte[] chunk = new byte[Math.min(8192, source.remaining())];
-                while (source.hasRemaining()) {
-                    int length = Math.min(chunk.length, source.remaining());
-                    source.get(chunk, 0, length);
-                    os.write(chunk, 0, length);
-                }
+        return new RequestBody() {
+            @Override
+            public MediaType contentType() {
+                return null;
             }
-            os.flush();
-        }
+
+            @Override
+            public long contentLength() {
+                return body.remaining();
+            }
+
+            @Override
+            public void writeTo(BufferedSink sink) throws IOException {
+                sink.write(body.duplicate());
+            }
+        };
     }
 
-    private byte[] readHttpResponseBody(HttpURLConnection connection, int statusCode) {
-        InputStream inputStream = null;
-        try {
-            inputStream = statusCode >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            if (inputStream == null) {
-                return new byte[0];
-            }
+    private byte[] readHttpResponseBody(ResponseBody body) {
+        if (body == null) return new byte[0];
+        try (InputStream inputStream = body.byteStream()) {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int bytesRead;
@@ -1217,28 +1216,10 @@ public class IosPlatform extends NGEPlatform {
         } catch (Exception e) {
             logger.log(Level.WARNING, "Error reading response body", e);
             return new byte[0];
-        } finally {
-            try {
-                if (inputStream != null) {
-                    inputStream.close();
-                }
-            } catch (IOException e) {
-                logger.log(Level.FINEST, "Error closing HTTP response body", e);
-            }
         }
     }
 
-    private Map<String, List<String>> responseHeaders(HttpURLConnection connection) {
-        Map<String, List<String>> responseHeaders = new HashMap<>();
-        for (Map.Entry<String, List<String>> entry : connection.getHeaderFields().entrySet()) {
-            if (entry.getKey() != null) {
-                responseHeaders.put(entry.getKey(), entry.getValue());
-            }
-        }
-        return responseHeaders;
-    }
-
-    private void applyHeaders(Map<String, String> headers, HttpURLConnection connection) {
+    private void applyHeaders(Map<String, String> headers, Request.Builder request) {
         if (headers != null) {
             for (Map.Entry<String, String> entry : headers.entrySet()) {
                 if (!getMemoryLimits().checkForString(entry.getKey().length())) throw new IllegalArgumentException(
@@ -1253,7 +1234,7 @@ public class IosPlatform extends NGEPlatform {
                     logger.log(Level.FINEST, "Skipping protected HTTP header: " + key);
                     continue;
                 }
-                connection.setRequestProperty(entry.getKey(), entry.getValue());
+                request.header(entry.getKey(), entry.getValue());
             }
         }
     }

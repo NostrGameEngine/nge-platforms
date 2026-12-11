@@ -12,7 +12,7 @@ const wasmClassDir = path.join(
   repoRoot,
   'nge-platform-teavm',
   'build',
-  'js-tests',
+  'teavm-upstream-wasm-gc-tests',
   'wasm-gc',
   'org',
   'ngengine',
