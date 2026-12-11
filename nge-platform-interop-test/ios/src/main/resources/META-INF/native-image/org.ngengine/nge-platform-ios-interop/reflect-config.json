@@ -9,5 +9,11 @@
       { "name": "resize", "parameterTypes": ["int", "int"] },
       { "name": "stop", "parameterTypes": ["boolean"] }
     ]
+  },
+  {
+    "name": "org.ngengine.platform.ios.IosPlatform",
+    "fields": [
+      { "name": "_NO_AUX_RANDOM" }
+    ]
   }
 ]

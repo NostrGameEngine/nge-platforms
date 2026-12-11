@@ -113,7 +113,7 @@ public final class IosInteropEntrypoints {
 
             System.setProperty("nge-platforms.allowLoopbackInURIs", "true");
             platform = new IosPlatform();
-            setGlobalPlatform(platform);
+            NGEUtils.setPlatform(platform);
             runParity(platform, signalBase, result);
             runAsync(platform, result);
             runAsset(platform, result);
@@ -695,12 +695,6 @@ public final class IosInteropEntrypoints {
             }
         }
         return "";
-    }
-
-    private static void setGlobalPlatform(IosPlatform platform) throws Exception {
-        Field platformField = NGEPlatform.class.getDeclaredField("platform");
-        platformField.setAccessible(true);
-        platformField.set(null, platform);
     }
 
     private static String stackTraceString(Throwable t) {
