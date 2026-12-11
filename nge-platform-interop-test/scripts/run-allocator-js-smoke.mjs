@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const artifactDir = path.join(repoRoot, 'nge-platform-teavm/build/js-tests/js/org/ngengine/platform/teavm/TeaVMBackendParityTest');
+const artifactDir = path.join(repoRoot, 'nge-platform-teavm/build/teavm-js-tests/js/org/ngengine/platform/teavm/TeaVMBackendParityTest');
 const testName = 'allocatorUsesHandlesOnJsAndLinearAddressesOnWasmGc';
 const test = JSON.parse(fs.readFileSync(path.join(artifactDir, 'tests.json'), 'utf8'))
   .find(entry => entry.name === testName);

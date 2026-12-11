@@ -63,7 +63,7 @@ task compiledWasmInteropHarness(type: Exec) {
     group = "verification"
     description = "Runs the actual Java TeaVM Wasm GC backend against JVM over HTTP, WebSocket, and RTC"
     dependsOn npmInstallHarness
-    dependsOn ":nge-platform-teavm:test"
+    dependsOn ":nge-platform-teavm:upstreamWasmGcTest"
     dependsOn ":nge-platform-interop-test:jvm:writeInteropRuntimeMetadata"
     workingDir project.projectDir
     commandLine "node", "scripts/run-compiled-wasm-interop-harness.mjs"
