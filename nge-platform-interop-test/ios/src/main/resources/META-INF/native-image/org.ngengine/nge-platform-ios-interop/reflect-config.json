@@ -1,0 +1,13 @@
+[
+  {
+    "name": "org.ngengine.platform.ios.interop.IosInteropEntrypoints",
+    "methods": [
+      { "name": "<init>", "parameterTypes": [] },
+      { "name": "main", "parameterTypes": ["java.lang.String[]"] },
+      { "name": "start", "parameterTypes": [] },
+      { "name": "frame", "parameterTypes": [] },
+      { "name": "resize", "parameterTypes": ["int", "int"] },
+      { "name": "stop", "parameterTypes": ["boolean"] }
+    ]
+  }
+]
