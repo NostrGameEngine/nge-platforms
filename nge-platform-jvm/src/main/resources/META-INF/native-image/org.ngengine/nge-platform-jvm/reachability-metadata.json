@@ -6134,6 +6134,31 @@
                     "name": "binaryBuffer"
                 },
                 {
+                    "name": "currentAttempt"
+                },
+                {
+                    "name": "messageBuffer"
+                },
+                {
+                    "name": "openWebSocket"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "ensureBinaryCapacity",
+                    "parameterTypes": [
+                        "int"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketTransport",
+            "fields": [
+                {
+                    "name": "binaryBuffer"
+                },
+                {
                     "name": "messageBuffer"
                 },
                 {
@@ -6170,6 +6195,37 @@
         },
         {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport"
+        },
+        {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketTransport$ConnectionAttempt",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.ngengine.platform.jvm.JVMWebsocketTransport"
+                    ]
+                },
+                {
+                    "name": "onOpen",
+                    "parameterTypes": [
+                        "java.net.http.WebSocket"
+                    ]
+                },
+                {
+                    "name": "onPing",
+                    "parameterTypes": [
+                        "java.net.http.WebSocket",
+                        "java.nio.ByteBuffer"
+                    ]
+                },
+                {
+                    "name": "onPong",
+                    "parameterTypes": [
+                        "java.net.http.WebSocket",
+                        "java.nio.ByteBuffer"
+                    ]
+                }
+            ]
         },
         {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport$ConnectionAttempt"
