@@ -6735,6 +6735,9 @@
             ]
         },
         {
+            "type": "org.ngengine.platform.jvm.STUNChecker"
+        },
+        {
             "type": "org.ngengine.platform.jvm.STUNCheckerTest",
             "methods": [
                 {
