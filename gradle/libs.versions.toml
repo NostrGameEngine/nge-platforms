@@ -3,6 +3,7 @@ libdatachannelJava = "0.24.1.nge9"
 libjglios = "0.11"
 saferalloc = "0.0.12"
 teavm = "0.17.1"
+mokavm = "0.18.1" # WasmGC verification only
 androidxTestCore = "1.7.0"
 androidxJunit = "1.3.0"
 androidxTestRunner = "1.7.0"
