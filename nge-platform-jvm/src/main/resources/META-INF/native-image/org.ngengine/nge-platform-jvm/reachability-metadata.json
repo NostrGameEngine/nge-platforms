@@ -6128,6 +6128,23 @@
             ]
         },
         {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketReachabilityHarnessTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+
+                    ]
+                },
+                {
+                    "name": "exchangesFragmentedTextAndBinaryMessagesOverLoopback",
+                    "parameterTypes": [
+
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport",
             "fields": [
                 {
