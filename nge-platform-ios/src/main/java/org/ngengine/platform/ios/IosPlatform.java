@@ -1035,8 +1035,7 @@ public class IosPlatform extends NGEPlatform {
                 try {
                     connection = openHttpConnection(url, method, body == null ? null : ByteBuffer.wrap(body), timeoutMs, headers);
                     int statusCode = connection.code();
-                    ResponseBody responseBody = connection.body();
-                    InputStream data = responseBody == null ? InputStream.nullInputStream() : responseBody.byteStream();
+                    InputStream data = connection.body().byteStream();
                     NGEHttpResponseStream response = new NGEHttpResponseStream(
                         statusCode,
                         connection.headers().toMultimap(),
@@ -1044,7 +1043,7 @@ public class IosPlatform extends NGEPlatform {
                         statusCode >= 200 && statusCode < 300
                     );
                     res.accept(response);
-                    handedOff = responseBody != null;
+                    handedOff = true;
                 } catch (Exception e) {
                     rej.accept(e);
                 } finally {
