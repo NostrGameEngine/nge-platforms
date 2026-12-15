@@ -6028,6 +6028,29 @@
             "type": "org.ngengine.platform.jvm.JVMRTCTransportUnitTest"
         },
         {
+            "type": "org.ngengine.platform.jvm.JVMReachAllLocalHarnessTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "stunCheckerValidatesLoopbackBindingResponse",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "websocketClientSendsAndReceivesLoopbackFrames",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.ngengine.platform.jvm.JVMReachAllMain",
             "jniAccessible": true,
             "methods": [
@@ -6733,6 +6756,9 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.STUNChecker"
         },
         {
             "type": "org.ngengine.platform.jvm.STUNCheckerTest",
