@@ -68,6 +68,9 @@ public final class JVMReachAllMain {
     private JVMReachAllMain() {}
 
     public static void main(String[] args) throws Exception {
+        if (System.getProperty("nge-platforms.allowLoopbackInURIs") == null) {
+            System.setProperty("nge-platforms.allowLoopbackInURIs", "true");
+        }
         JVMAsyncPlatform platform = new JVMAsyncPlatform();
         try {
             NGEPlatform.set(platform);
@@ -79,6 +82,7 @@ public final class JVMReachAllMain {
         exerciseDirectReflectionInvocations(platform);
         exerciseDirectInvocations(platform);
         exerciseCryptoAndEncoding(platform);
+        exerciseAdditionalPlatformPaths(platform);
         exerciseAllocators(platform);
         exerciseAllocatorGuardHooks(platform);
         exerciseAsyncAndTasks(platform);
@@ -98,6 +102,7 @@ public final class JVMReachAllMain {
 
         safeRun("sha256-string", () -> platform.sha256("reach-all"));
         safeRun("sha256-bytes", () -> platform.sha256(message));
+        safeRun("sha256-byte-buffer", () -> platform.sha256(ByteBuffer.wrap(message)));
         safeRun("to-json-collection", () -> platform.toJSON(List.of("a", "b", "c")));
         safeRun(
             "to-json-map",
@@ -109,6 +114,7 @@ public final class JVMReachAllMain {
             }
         );
         safeRun("from-json", () -> platform.fromJSON("{\"name\":\"reach\"}", ReachDto.class));
+        safeRun("minimal-json-escaping", platform::supportsMinimalJSONEscaping);
         safeRun(
             "sign-verify",
             () -> {
@@ -135,8 +141,46 @@ public final class JVMReachAllMain {
                 return null;
             }
         );
-        safeRun("secp256k1-shared-secret", () -> platform.secp256k1SharedSecret(privateKey, publicKey));
+        safeRun(
+            "secp256k1-key-and-shared-secret",
+            () -> {
+                byte[] privateKey2 = platform.generatePrivateKey();
+                byte[] compressedPublicKey = platform.secp256k1PublicKeyCreate(privateKey, true);
+                byte[] uncompressedPublicKey = platform.secp256k1PublicKeyCreate(privateKey2, false);
+                platform.secp256k1PrivateKeyVerify(privateKey);
+                platform.secp256k1PublicKeyVerify(compressedPublicKey);
+                platform.secp256k1PublicKeyVerify(uncompressedPublicKey);
+                byte[] secret = platform.secp256k1SharedSecret(
+                    privateKey,
+                    platform.secp256k1PublicKeyCreate(privateKey2, true)
+                );
+                byte[] reverseSecret = platform.secp256k1SharedSecret(privateKey2, compressedPublicKey);
+                return java.util.Arrays.equals(secret, reverseSecret);
+            }
+        );
+        safeRun(
+            "secp256k1-recoverable-signature",
+            () -> {
+                org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature signature =
+                    platform.secp256k1SignRecoverable(message, privateKey);
+                byte[] recovered = platform.secp256k1RecoverPublicKey(
+                    message,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    true
+                );
+                return java.util.Arrays.equals(recovered, platform.secp256k1PublicKeyCreate(privateKey, true));
+            }
+        );
         safeRun("hmac", () -> platform.hmac(platform.randomBytes(32), message, "suffix".getBytes(StandardCharsets.UTF_8)));
+        safeRun(
+            "hmac-byte-buffers",
+            () -> platform.hmac(
+                ByteBuffer.wrap(platform.randomBytes(32)),
+                ByteBuffer.wrap(message),
+                ByteBuffer.wrap("suffix".getBytes(StandardCharsets.UTF_8))
+            )
+        );
         safeRun(
             "hkdf",
             () -> {
@@ -174,11 +218,94 @@ public final class JVMReachAllMain {
         safeRun("timestamp", platform::getTimestampSeconds);
         safeRun("loopback-check", () -> platform.isLoopbackAddress(URI.create("http://127.0.0.1:8080")));
         safeRun(
+            "prepared-schnorr-signer",
+            () -> {
+                org.ngengine.platform.SchnorrSigner signer = platform.createSchnorrSigner(() -> ByteBuffer.wrap(privateKey));
+                return await(signer.sign(messageHex));
+            }
+        );
+        safeRun(
             "open-resource",
             () -> {
                 try (InputStream in = platform.openResource("META-INF/MANIFEST.MF")) {
                     return in != null;
                 }
+            }
+        );
+    }
+
+    private static void exerciseAdditionalPlatformPaths(JVMAsyncPlatform platform) {
+        safeRun(
+            "async-task-composition",
+            () -> {
+                AsyncExecutor executor = platform.newAsyncExecutor("reach-all-compose");
+                try {
+                    AsyncTask<String> composed = executor
+                        .run(() -> "first")
+                        .then(String::toUpperCase)
+                        .compose(value -> executor.run(() -> value + "-SECOND"));
+                    return await(composed);
+                } finally {
+                    executor.close();
+                }
+            }
+        );
+        safeRun(
+            "async-task-failure-observation",
+            () -> {
+                java.util.concurrent.atomic.AtomicBoolean observed = new java.util.concurrent.atomic.AtomicBoolean();
+                AsyncTask<String> failed = platform.wrapPromise((res, rej) ->
+                    rej.accept(new IllegalStateException("reach-all"))
+                );
+                failed.catchException(error -> observed.set(true));
+                return observed.get();
+            }
+        );
+        safeRun(
+            "async-task-cancel",
+            () -> {
+                AsyncTask<String> pending = platform.wrapPromise((res, rej) -> {});
+                pending.cancel();
+                return pending.isDone() && pending.isFailed();
+            }
+        );
+        safeRun(
+            "data-store-construction",
+            () -> {
+                Path root = Files.createTempDirectory("nge-reachall-data");
+                String previous = System.getProperty("app.data.dir");
+                try {
+                    System.setProperty("app.data.dir", root.toString());
+                    return platform.getDataStore("reach-all", "data") != null;
+                } finally {
+                    if (previous == null) {
+                        System.clearProperty("app.data.dir");
+                    } else {
+                        System.setProperty("app.data.dir", previous);
+                    }
+                }
+            }
+        );
+        safeRun("stun-check-invalid-endpoint", () -> STUNChecker.check("invalid/path"));
+        safeRun(
+            "allocator-raw-and-aligned",
+            () -> {
+                JVMNGEAllocator allocator = (JVMNGEAllocator) platform.getNativeAllocator();
+                long raw = allocator.mallocRaw(32);
+                raw = allocator.reallocRaw(raw, 64);
+                allocator.freeRaw(raw);
+                long zeroed = allocator.callocRaw(2, 16);
+                allocator.freeRaw(zeroed);
+                long aligned = allocator.mallocAlignedRaw(16, 32);
+                allocator.freeAlignedRaw(aligned);
+                allocator.mallocFunctionPointer();
+                allocator.callocFunctionPointer();
+                allocator.reallocFunctionPointer();
+                allocator.freeFunctionPointer();
+                allocator.alignedAllocFunctionPointer();
+                allocator.alignedFreeFunctionPointer();
+                allocator.rawAddressesAreNative();
+                return null;
             }
         );
     }
@@ -369,13 +496,43 @@ public final class JVMReachAllMain {
             "websocket-transport",
             () -> {
                 WebsocketTransport ws = platform.newTransport();
-                // Basic connected state check
-                ws.isConnected();
+                safeRun("websocket-invalid-connect", () -> await(ws.connect("file:///not-allowed")));
+                ws.setMaxMessageSize(65_536);
+                ws.getMaxMessageSize();
 
                 // If we have the JVM implementation, inject a mock java.net.http.WebSocket to exercise send/receive code paths
                 try {
                     if (ws instanceof JVMWebsocketTransport) {
                         JVMWebsocketTransport jws = (JVMWebsocketTransport) ws;
+                        java.util.concurrent.atomic.AtomicInteger receivedText = new java.util.concurrent.atomic.AtomicInteger();
+                        java.util.concurrent.atomic.AtomicInteger receivedBinary = new java.util.concurrent.atomic.AtomicInteger();
+                        ws.addListener(new org.ngengine.platform.transport.WebsocketTransportListener() {
+                            @Override
+                            public void onConnectionClosedByServer(String reason) {}
+
+                            @Override
+                            public void onConnectionOpen() {}
+
+                            @Override
+                            public void onConnectionMessage(String message) {
+                                if ("reach-all-hello".equals(message)) {
+                                    receivedText.incrementAndGet();
+                                }
+                            }
+
+                            @Override
+                            public void onConnectionBinaryMessage(java.nio.ByteBuffer message) {
+                                if (message.remaining() == 3) {
+                                    receivedBinary.incrementAndGet();
+                                }
+                            }
+
+                            @Override
+                            public void onConnectionClosedByClient(String reason) {}
+
+                            @Override
+                            public void onConnectionError(Throwable error) {}
+                        });
 
                         java.net.http.WebSocket mock = new java.net.http.WebSocket() {
                             @Override
@@ -439,14 +596,7 @@ public final class JVMReachAllMain {
                         };
 
                         try {
-                            java.lang.reflect.Field f = JVMWebsocketTransport.class.getDeclaredField("openWebSocket");
-                            f.setAccessible(true);
-                            f.set(jws, mock);
-                        } catch (Throwable ignored) {}
-
-                        // Trigger lifecycle callbacks directly
-                        try {
-                            jws.onOpen(mock);
+                            installMockWebSocketConnection(jws, mock);
                             jws.onText(mock, "reach-all-hello", true);
                             jws.onBinary(mock, java.nio.ByteBuffer.wrap(new byte[] { 1, 2, 3 }), true);
 
@@ -460,6 +610,7 @@ public final class JVMReachAllMain {
 
                             // Send small message
                             await(ws.send("hello"));
+                            await(ws.sendBinary(java.nio.ByteBuffer.wrap(new byte[] { 4, 5, 6 })));
 
                             // Send a large text message to exercise chunking path
                             StringBuilder big = new StringBuilder();
@@ -471,6 +622,9 @@ public final class JVMReachAllMain {
                             for (int i = 0; i < 70_000; i++) bigBuf.put((byte) (i & 0xFF));
                             bigBuf.flip();
                             await(ws.sendBinary(bigBuf));
+                            if (receivedText.get() == 0 || receivedBinary.get() == 0) {
+                                throw new IllegalStateException("Mock WebSocket did not deliver inbound messages");
+                            }
                         } catch (Throwable ignored) {}
 
                         // Reflectively touch private fields and methods of JVMWebsocketTransport to force metadata
@@ -511,6 +665,8 @@ public final class JVMReachAllMain {
                 try {
                     await(ws.close("reach-all-close"));
                 } catch (Throwable ignored) {}
+                ws.setMaxMessageSize(-1);
+                ws.getMaxMessageSize();
 
                 return null;
             }
@@ -723,7 +879,7 @@ public final class JVMReachAllMain {
                 final java.net.ServerSocket server = new java.net.ServerSocket(0);
                 Thread t = new Thread(() -> {
                     try {
-                        for (int i = 0; i < 2; i++) {
+                        for (int i = 0; i < 3; i++) {
                             java.net.Socket s = server.accept();
                             try {
                                 java.io.BufferedReader r = new java.io.BufferedReader(
@@ -761,6 +917,17 @@ public final class JVMReachAllMain {
                     )
                         .body()
                         .close();
+                } catch (Throwable ignored) {}
+                try {
+                    await(
+                        platform.httpRequest(
+                            "POST",
+                            "http://127.0.0.1:" + port + "/",
+                            ByteBuffer.wrap("body".getBytes(StandardCharsets.UTF_8)),
+                            Duration.ofSeconds(5),
+                            Map.of("X-Reach-All", "true")
+                        )
+                    );
                 } catch (Throwable ignored) {}
                 return null;
             }
@@ -863,7 +1030,9 @@ public final class JVMReachAllMain {
             "org.ngengine.platform.jvm.FileSystemVStore",
             "org.ngengine.platform.jvm.Point",
             "org.ngengine.platform.jvm.Schnorr",
-            "org.ngengine.platform.jvm.Util"
+            "org.ngengine.platform.jvm.Util",
+            "org.ngengine.platform.jvm.JVMNetworkSecurity",
+            "org.ngengine.platform.jvm.STUNChecker"
         );
 
         for (String className : classNames) {
@@ -879,6 +1048,27 @@ public final class JVMReachAllMain {
                 }
             );
         }
+    }
+
+    private static void installMockWebSocketConnection(JVMWebsocketTransport transport, java.net.http.WebSocket socket)
+        throws Exception {
+        Class<?> attemptClass = Class.forName(
+            "org.ngengine.platform.jvm.JVMWebsocketTransport$ConnectionAttempt",
+            true,
+            Thread.currentThread().getContextClassLoader()
+        );
+        java.lang.reflect.Constructor<?> constructor = attemptClass.getDeclaredConstructor(JVMWebsocketTransport.class);
+        constructor.setAccessible(true);
+        Object attempt = constructor.newInstance(transport);
+        java.lang.reflect.Field currentAttempt = JVMWebsocketTransport.class.getDeclaredField("currentAttempt");
+        currentAttempt.setAccessible(true);
+        currentAttempt.set(transport, attempt);
+        java.lang.reflect.Field handshakeCompleted = attemptClass.getDeclaredField("handshakeCompleted");
+        handshakeCompleted.setAccessible(true);
+        handshakeCompleted.setBoolean(attempt, true);
+        java.lang.reflect.Method onOpen = attemptClass.getDeclaredMethod("onOpen", java.net.http.WebSocket.class);
+        onOpen.setAccessible(true);
+        onOpen.invoke(attempt, socket);
     }
 
     private static void exerciseDirectReflectionInvocations(JVMAsyncPlatform platform) {
@@ -1023,8 +1213,10 @@ public final class JVMReachAllMain {
                     java.nio.ByteBuffer b = alloc.malloc(64);
                     java.nio.ByteBuffer r = alloc.realloc(b, 128);
                     alloc.free(r != null ? r : b);
-                    alloc.mallocAligned(32, 16);
+                    java.nio.ByteBuffer aligned = alloc.mallocAligned(32, 16);
+                    alloc.freeBuffer(aligned);
                     alloc.address(b);
+                    alloc.freeBuffer(null);
                 } catch (Throwable ignored) {}
                 return null;
             }
@@ -1081,11 +1273,17 @@ public final class JVMReachAllMain {
                         java.net.URI u = new java.net.URI("http://127.0.0.1/");
                         JVMNetworkSecurity.safeRedirectUri(u, "/redirect");
                     } catch (Throwable ignored) {}
+                    try {
+                        JVMNetworkSecurity.safeHttpUri("file:///etc/passwd");
+                    } catch (Throwable ignored) {}
 
                     // Address classification helpers
                     try {
                         java.net.InetAddress a = java.net.InetAddress.getByName("127.0.0.1");
                         JVMNetworkSecurity.isPrivateOrLocalAddress(a);
+                    } catch (Throwable ignored) {}
+                    try {
+                        JVMNetworkSecurity.isPrivateOrLocalAddress(java.net.InetAddress.getByName("::1"));
                     } catch (Throwable ignored) {}
 
                     // Reflectively touch private helpers to force metadata
