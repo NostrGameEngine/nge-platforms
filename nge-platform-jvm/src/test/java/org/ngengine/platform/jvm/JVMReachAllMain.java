@@ -54,6 +54,7 @@ import org.ngengine.platform.NGEUtils;
 import org.ngengine.platform.VStore;
 import org.ngengine.platform.transport.RTCTransport;
 import org.ngengine.platform.transport.WebsocketTransport;
+import org.ngengine.platform.transport.WebsocketTransportListener;
 
 /**
  * Best-effort reachability harness for GraalVM metadata generation.
@@ -136,6 +137,30 @@ public final class JVMReachAllMain {
             }
         );
         safeRun("secp256k1-shared-secret", () -> platform.secp256k1SharedSecret(privateKey, publicKey));
+        safeRun(
+            "secp256k1-recoverable-signature",
+            () -> {
+                org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature signature =
+                    platform.secp256k1SignRecoverable(message, privateKey);
+                byte[] recovered = platform.secp256k1RecoverPublicKey(
+                    message,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    true
+                );
+                return platform.secp256k1PublicKeyVerify(recovered);
+            }
+        );
+        safeRun(
+            "bytebuffer-hash-and-hmac",
+            () -> {
+                ByteBuffer input = ByteBuffer.wrap(message);
+                ByteBuffer digest = platform.sha256(input);
+                ByteBuffer key = ByteBuffer.wrap(platform.randomBytes(32));
+                ByteBuffer mac = platform.hmac(key, input, ByteBuffer.wrap(new byte[] { 1, 2 }));
+                return digest.remaining() == 32 && mac.remaining() == 32;
+            }
+        );
         safeRun("hmac", () -> platform.hmac(platform.randomBytes(32), message, "suffix".getBytes(StandardCharsets.UTF_8)));
         safeRun(
             "hkdf",
@@ -206,6 +231,26 @@ public final class JVMReachAllMain {
             () -> {
                 JVMNGEAllocatorGuard.beforeAlloc(128);
                 JVMNGEAllocatorGuard.notifyGC();
+                return null;
+            }
+        );
+        safeRun(
+            "allocator-raw-and-function-pointers",
+            () -> {
+                JVMNGEAllocator allocator = (JVMNGEAllocator) platform.getNativeAllocator();
+                long malloc = allocator.mallocRaw(32);
+                allocator.freeRaw(malloc);
+                long calloc = allocator.callocRaw(2, 16);
+                long resized = allocator.reallocRaw(calloc, 64);
+                allocator.freeRaw(resized);
+                long aligned = allocator.mallocAlignedRaw(16, 32);
+                allocator.freeAlignedRaw(aligned);
+                allocator.mallocFunctionPointer();
+                allocator.callocFunctionPointer();
+                allocator.reallocFunctionPointer();
+                allocator.freeFunctionPointer();
+                allocator.alignedAllocFunctionPointer();
+                allocator.alignedFreeFunctionPointer();
                 return null;
             }
         );
@@ -365,153 +410,39 @@ public final class JVMReachAllMain {
     }
 
     private static void exerciseTransports(JVMAsyncPlatform platform) {
+        safeRun("websocket-local-exchange", () -> {
+            JVMWebsocketReachabilityHarness.exercise(platform);
+            return null;
+        });
         safeRun(
-            "websocket-transport",
+            "websocket-transport-surface",
             () -> {
                 WebsocketTransport ws = platform.newTransport();
-                // Basic connected state check
+                WebsocketTransportListener listener = new WebsocketTransportListener() {
+                    @Override
+                    public void onConnectionMessage(String message) {}
+
+                    @Override
+                    public void onConnectionOpen() {}
+
+                    @Override
+                    public void onConnectionClosedByServer(String reason) {}
+
+                    @Override
+                    public void onConnectionClosedByClient(String reason) {}
+
+                    @Override
+                    public void onConnectionError(Throwable error) {}
+                };
+                ws.setMaxMessageSize(4096);
+                ws.getMaxMessageSize();
                 ws.isConnected();
-
-                // If we have the JVM implementation, inject a mock java.net.http.WebSocket to exercise send/receive code paths
+                ws.addListener(listener);
+                ws.removeListener(listener);
                 try {
-                    if (ws instanceof JVMWebsocketTransport) {
-                        JVMWebsocketTransport jws = (JVMWebsocketTransport) ws;
-
-                        java.net.http.WebSocket mock = new java.net.http.WebSocket() {
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendText(
-                                CharSequence data,
-                                boolean last
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendBinary(
-                                java.nio.ByteBuffer data,
-                                boolean last
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendPing(
-                                java.nio.ByteBuffer message
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendPong(
-                                java.nio.ByteBuffer message
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendClose(
-                                int statusCode,
-                                String reason
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public void request(long n) {}
-
-                            @Override
-                            public String getSubprotocol() {
-                                return null;
-                            }
-
-                            @Override
-                            public boolean isInputClosed() {
-                                return false;
-                            }
-
-                            @Override
-                            public boolean isOutputClosed() {
-                                return false;
-                            }
-
-                            @Override
-                            public void abort() {}
-                        };
-
-                        try {
-                            java.lang.reflect.Field f = JVMWebsocketTransport.class.getDeclaredField("openWebSocket");
-                            f.setAccessible(true);
-                            f.set(jws, mock);
-                        } catch (Throwable ignored) {}
-
-                        // Trigger lifecycle callbacks directly
-                        try {
-                            jws.onOpen(mock);
-                            jws.onText(mock, "reach-all-hello", true);
-                            jws.onBinary(mock, java.nio.ByteBuffer.wrap(new byte[] { 1, 2, 3 }), true);
-
-                            // Also exercise ping/pong hooks
-                            try {
-                                jws.onPing(mock, java.nio.ByteBuffer.wrap(new byte[] { 9 }));
-                            } catch (Throwable ignored) {}
-                            try {
-                                jws.onPong(mock, java.nio.ByteBuffer.wrap(new byte[] { 8 }));
-                            } catch (Throwable ignored) {}
-
-                            // Send small message
-                            await(ws.send("hello"));
-
-                            // Send a large text message to exercise chunking path
-                            StringBuilder big = new StringBuilder();
-                            for (int i = 0; i < 70_000; i++) big.append('x');
-                            await(ws.send(big.toString()));
-
-                            // Send a large binary message to exercise binary chunking and ensureBinaryCapacity
-                            java.nio.ByteBuffer bigBuf = java.nio.ByteBuffer.allocate(70_000);
-                            for (int i = 0; i < 70_000; i++) bigBuf.put((byte) (i & 0xFF));
-                            bigBuf.flip();
-                            await(ws.sendBinary(bigBuf));
-                        } catch (Throwable ignored) {}
-
-                        // Reflectively touch private fields and methods of JVMWebsocketTransport to force metadata
-                        try {
-                            safeRun(
-                                "ws-reflect-fields",
-                                () -> {
-                                    try {
-                                        Class<?> wcls = JVMWebsocketTransport.class;
-                                        java.lang.reflect.Field f1 = wcls.getDeclaredField("messageBuffer");
-                                        f1.setAccessible(true);
-                                        Object mb = f1.get(jws);
-                                        java.lang.reflect.Field f2 = wcls.getDeclaredField("binaryBuffer");
-                                        f2.setAccessible(true);
-                                        Object bb = f2.get(jws);
-                                        java.lang.reflect.Field f3 = wcls.getDeclaredField("openWebSocket");
-                                        f3.setAccessible(true);
-                                        f3.get(jws);
-                                        try {
-                                            java.lang.reflect.Method m = wcls.getDeclaredMethod(
-                                                "ensureBinaryCapacity",
-                                                int.class
-                                            );
-                                            m.setAccessible(true);
-                                            try {
-                                                m.invoke(jws, 1024);
-                                            } catch (Throwable ignored2) {}
-                                        } catch (Throwable ignored2) {}
-                                    } catch (Throwable ignored2) {}
-                                    return null;
-                                }
-                            );
-                        } catch (Throwable ignored) {}
-                    }
+                    await(ws.send("disconnected"));
                 } catch (Throwable ignored) {}
-
-                // Close gracefully (best-effort)
-                try {
-                    await(ws.close("reach-all-close"));
-                } catch (Throwable ignored) {}
-
+                await(ws.close("reach-all-close"));
                 return null;
             }
         );
@@ -632,9 +563,7 @@ public final class JVMReachAllMain {
                     RTCTransport a = platform.newRTCTransport(p2pAttemptTimeout2, "reach-a", stun2);
                     RTCTransport b = platform.newRTCTransport(p2pAttemptTimeout2, "reach-b", stun2);
 
-                    final java.util.concurrent.atomic.AtomicBoolean gotMessage = new java.util.concurrent.atomic.AtomicBoolean(
-                        false
-                    );
+                    final java.util.concurrent.CountDownLatch gotMessage = new java.util.concurrent.CountDownLatch(1);
 
                     b.addListener(
                         new org.ngengine.platform.transport.RTCTransportListener() {
@@ -648,7 +577,7 @@ public final class JVMReachAllMain {
                                 org.ngengine.platform.transport.RTCDataChannel channel,
                                 java.nio.ByteBuffer msg
                             ) {
-                                gotMessage.set(true);
+                                gotMessage.countDown();
                             }
 
                             @Override
@@ -700,10 +629,9 @@ public final class JVMReachAllMain {
                                 ca.write(java.nio.ByteBuffer.wrap(new byte[] { 9, 9, 9 }));
                             } catch (Throwable ignored) {}
 
-                            // give some time for message delivery (best-effort)
-                            try {
-                                Thread.sleep(200);
-                            } catch (InterruptedException ignored) {}
+                            if (!gotMessage.await(3, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("Local RTC pair did not deliver its data-channel message");
+                            }
                         }
                     } catch (Throwable ignored) {}
 
@@ -723,7 +651,7 @@ public final class JVMReachAllMain {
                 final java.net.ServerSocket server = new java.net.ServerSocket(0);
                 Thread t = new Thread(() -> {
                     try {
-                        for (int i = 0; i < 2; i++) {
+                        for (int i = 0; i < 3; i++) {
                             java.net.Socket s = server.accept();
                             try {
                                 java.io.BufferedReader r = new java.io.BufferedReader(
@@ -761,6 +689,17 @@ public final class JVMReachAllMain {
                     )
                         .body()
                         .close();
+                } catch (Throwable ignored) {}
+                try {
+                    await(
+                        platform.httpRequest(
+                            "POST",
+                            "http://127.0.0.1:" + port + "/",
+                            ByteBuffer.wrap("reach-all-body".getBytes(StandardCharsets.UTF_8)),
+                            Duration.ofSeconds(5),
+                            Map.of("X-Reachability", "active")
+                        )
+                    );
                 } catch (Throwable ignored) {}
                 return null;
             }
