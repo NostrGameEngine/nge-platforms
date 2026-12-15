@@ -6134,6 +6134,31 @@
                     "name": "binaryBuffer"
                 },
                 {
+                    "name": "currentAttempt"
+                },
+                {
+                    "name": "messageBuffer"
+                },
+                {
+                    "name": "openWebSocket"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "ensureBinaryCapacity",
+                    "parameterTypes": [
+                        "int"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketTransport",
+            "fields": [
+                {
+                    "name": "binaryBuffer"
+                },
+                {
                     "name": "messageBuffer"
                 },
                 {
@@ -6170,6 +6195,17 @@
         },
         {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport"
+        },
+        {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketTransport$ConnectionAttempt",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.ngengine.platform.jvm.JVMWebsocketTransport"
+                    ]
+                }
+            ]
         },
         {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport$ConnectionAttempt"
@@ -6733,6 +6769,9 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.STUNChecker"
         },
         {
             "type": "org.ngengine.platform.jvm.STUNCheckerTest",

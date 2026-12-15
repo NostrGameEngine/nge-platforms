@@ -84,6 +84,7 @@ public final class JVMReachAllMain {
         exerciseAsyncAndTasks(platform);
         exerciseStorage(platform);
         exerciseTransports(platform);
+        exerciseStunChecker();
         exerciseHttpRequests(platform);
         exerciseClipboardAndBrowser(platform);
         exerciseUtilityClasses(platform);
@@ -98,6 +99,7 @@ public final class JVMReachAllMain {
 
         safeRun("sha256-string", () -> platform.sha256("reach-all"));
         safeRun("sha256-bytes", () -> platform.sha256(message));
+        safeRun("sha256-byte-buffer", () -> platform.sha256(ByteBuffer.wrap(message)));
         safeRun("to-json-collection", () -> platform.toJSON(List.of("a", "b", "c")));
         safeRun(
             "to-json-map",
@@ -114,6 +116,15 @@ public final class JVMReachAllMain {
             () -> {
                 String sig = platform.schnorrSign(messageHex, privateKey);
                 return platform.schnorrVerify(messageHex, sig, publicKey);
+            }
+        );
+        safeRun(
+            "prepared-schnorr-signer",
+            () -> {
+                org.ngengine.platform.SchnorrSigner signer = platform.createSchnorrSigner(
+                    () -> ByteBuffer.wrap(privateKey)
+                );
+                return await(signer.sign(messageHex));
             }
         );
         safeRun(
@@ -136,7 +147,46 @@ public final class JVMReachAllMain {
             }
         );
         safeRun("secp256k1-shared-secret", () -> platform.secp256k1SharedSecret(privateKey, publicKey));
+        safeRun(
+            "secp256k1-recoverable-signature",
+            () -> {
+                byte[] hash = platform.sha256(message);
+                byte[] compressedPublicKey = platform.secp256k1PublicKeyCreate(privateKey, true);
+                byte[] uncompressedPublicKey = platform.secp256k1PublicKeyCreate(privateKey, false);
+                if (
+                    !platform.secp256k1PrivateKeyVerify(privateKey) ||
+                    !platform.secp256k1PublicKeyVerify(compressedPublicKey) ||
+                    !platform.secp256k1PublicKeyVerify(uncompressedPublicKey)
+                ) {
+                    return null;
+                }
+                org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature signature =
+                    platform.secp256k1SignRecoverable(hash, privateKey);
+                platform.secp256k1RecoverPublicKey(
+                    hash,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    true
+                );
+                platform.secp256k1RecoverPublicKey(
+                    hash,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    false
+                );
+                return signature;
+            }
+        );
         safeRun("hmac", () -> platform.hmac(platform.randomBytes(32), message, "suffix".getBytes(StandardCharsets.UTF_8)));
+        safeRun(
+            "hmac-byte-buffers",
+            () ->
+                platform.hmac(
+                    ByteBuffer.wrap(platform.randomBytes(32)),
+                    ByteBuffer.wrap(message),
+                    ByteBuffer.wrap("suffix".getBytes(StandardCharsets.UTF_8))
+                )
+        );
         safeRun(
             "hkdf",
             () -> {
@@ -193,11 +243,36 @@ public final class JVMReachAllMain {
             }
         );
         safeRun(
+            "allocator-raw-addresses",
+            () -> {
+                org.ngengine.platform.NGEAllocator allocator = platform.getNativeAllocator();
+                allocator.mallocFunctionPointer();
+                allocator.callocFunctionPointer();
+                allocator.reallocFunctionPointer();
+                allocator.freeFunctionPointer();
+                allocator.alignedAllocFunctionPointer();
+                allocator.alignedFreeFunctionPointer();
+                long raw = allocator.mallocRaw(32);
+                try {
+                    raw = allocator.reallocRaw(raw, 64);
+                } finally {
+                    allocator.freeRaw(raw);
+                }
+                long zeroed = allocator.callocRaw(2, 32);
+                allocator.freeRaw(zeroed);
+                long aligned = allocator.mallocAlignedRaw(16, 64);
+                allocator.freeAlignedRaw(aligned);
+                return null;
+            }
+        );
+        safeRun(
             "allocator-calloc-realloc-free",
             () -> {
                 ByteBuffer buf = platform.getNativeAllocator().calloc(1, 64);
                 ByteBuffer resized = platform.getNativeAllocator().realloc(buf, 128);
                 platform.getNativeAllocator().free(resized);
+                ByteBuffer aligned = platform.getNativeAllocator().mallocAligned(32, 16);
+                platform.getNativeAllocator().free(aligned);
                 return null;
             }
         );
@@ -239,6 +314,29 @@ public final class JVMReachAllMain {
             safeRun("wrap-promise", () -> await(platform.wrapPromise((res, rej) -> res.accept(123))));
             safeRun("executor-run", () -> await(executor.run(() -> "v")));
             safeRun("executor-run-later", () -> await(executor.runLater(() -> "later", 1, TimeUnit.MILLISECONDS)));
+            safeRun(
+                "async-task-composition",
+                () -> {
+                    AsyncTask<Integer> task = platform
+                        .<Integer>wrapPromise((res, rej) -> res.accept(1))
+                        .then(value -> value + 1)
+                        .compose(value -> platform.<Integer>wrapPromise((res, rej) -> res.accept(value + 1)));
+                    task.observeCompletion(ignored -> {}, ignored -> {});
+                    task.isDone();
+                    task.isSuccess();
+                    task.isFailed();
+                    return await(task);
+                }
+            );
+            safeRun(
+                "async-task-cancel",
+                () -> {
+                    AsyncTask<String> task = platform.wrapPromise((res, rej) -> {});
+                    task.cancel();
+                    task.isFailed();
+                    return null;
+                }
+            );
             safeRun(
                 "sign-verify-async",
                 () -> {
@@ -376,6 +474,10 @@ public final class JVMReachAllMain {
                 try {
                     if (ws instanceof JVMWebsocketTransport) {
                         JVMWebsocketTransport jws = (JVMWebsocketTransport) ws;
+                        java.util.concurrent.atomic.AtomicInteger textFragments = new java.util.concurrent.atomic.AtomicInteger();
+                        java.util.concurrent.atomic.AtomicInteger binaryBytes = new java.util.concurrent.atomic.AtomicInteger();
+                        java.util.concurrent.atomic.AtomicReference<String> receivedText = new java.util.concurrent.atomic.AtomicReference<>();
+                        java.util.concurrent.atomic.AtomicInteger receivedBinaryBytes = new java.util.concurrent.atomic.AtomicInteger();
 
                         java.net.http.WebSocket mock = new java.net.http.WebSocket() {
                             @Override
@@ -383,6 +485,7 @@ public final class JVMReachAllMain {
                                 CharSequence data,
                                 boolean last
                             ) {
+                                textFragments.incrementAndGet();
                                 return java.util.concurrent.CompletableFuture.completedFuture(this);
                             }
 
@@ -391,6 +494,7 @@ public final class JVMReachAllMain {
                                 java.nio.ByteBuffer data,
                                 boolean last
                             ) {
+                                binaryBytes.addAndGet(data.remaining());
                                 return java.util.concurrent.CompletableFuture.completedFuture(this);
                             }
 
@@ -438,40 +542,72 @@ public final class JVMReachAllMain {
                             public void abort() {}
                         };
 
-                        try {
-                            java.lang.reflect.Field f = JVMWebsocketTransport.class.getDeclaredField("openWebSocket");
-                            f.setAccessible(true);
-                            f.set(jws, mock);
-                        } catch (Throwable ignored) {}
+                        jws.setMaxMessageSize(80_000);
+                        jws.addListener(new org.ngengine.platform.transport.WebsocketTransportListener() {
+                            @Override
+                            public void onConnectionClosedByServer(String reason) {}
 
-                        // Trigger lifecycle callbacks directly
-                        try {
-                            jws.onOpen(mock);
-                            jws.onText(mock, "reach-all-hello", true);
-                            jws.onBinary(mock, java.nio.ByteBuffer.wrap(new byte[] { 1, 2, 3 }), true);
+                            @Override
+                            public void onConnectionOpen() {}
 
-                            // Also exercise ping/pong hooks
-                            try {
-                                jws.onPing(mock, java.nio.ByteBuffer.wrap(new byte[] { 9 }));
-                            } catch (Throwable ignored) {}
-                            try {
-                                jws.onPong(mock, java.nio.ByteBuffer.wrap(new byte[] { 8 }));
-                            } catch (Throwable ignored) {}
+                            @Override
+                            public void onConnectionMessage(String message) {
+                                receivedText.set(message);
+                            }
 
-                            // Send small message
+                            @Override
+                            public void onConnectionBinaryMessage(java.nio.ByteBuffer message) {
+                                receivedBinaryBytes.set(message.remaining());
+                            }
+
+                            @Override
+                            public void onConnectionClosedByClient(String reason) {}
+
+                            @Override
+                            public void onConnectionError(Throwable error) {}
+                        });
+
+                        Class<?> attemptClass = null;
+                        for (Class<?> nested : JVMWebsocketTransport.class.getDeclaredClasses()) {
+                            if (nested.getSimpleName().equals("ConnectionAttempt")) {
+                                attemptClass = nested;
+                                break;
+                            }
+                        }
+                        if (attemptClass != null) {
+                            java.lang.reflect.Constructor<?> constructor = attemptClass.getDeclaredConstructor(
+                                JVMWebsocketTransport.class
+                            );
+                            constructor.setAccessible(true);
+                            Object attempt = constructor.newInstance(jws);
+                            java.lang.reflect.Field currentAttempt = JVMWebsocketTransport.class.getDeclaredField(
+                                "currentAttempt"
+                            );
+                            currentAttempt.setAccessible(true);
+                            currentAttempt.set(jws, attempt);
+                            java.net.http.WebSocket.Listener callbacks = (java.net.http.WebSocket.Listener) attempt;
+                            callbacks.onOpen(mock);
+                            callbacks.onText(mock, "reach-all-", false);
+                            callbacks.onText(mock, "received-text", true);
+                            callbacks.onBinary(mock, java.nio.ByteBuffer.wrap(new byte[] { 1, 2 }), false);
+                            callbacks.onBinary(mock, java.nio.ByteBuffer.allocate(12_000), true);
+                            callbacks.onPing(mock, java.nio.ByteBuffer.wrap(new byte[] { 9 }));
+                            callbacks.onPong(mock, java.nio.ByteBuffer.wrap(new byte[] { 8 }));
+
                             await(ws.send("hello"));
+                            StringBuilder bigText = new StringBuilder();
+                            for (int i = 0; i < 90_000; i++) bigText.append('x');
+                            await(ws.send(bigText.toString()));
 
-                            // Send a large text message to exercise chunking path
-                            StringBuilder big = new StringBuilder();
-                            for (int i = 0; i < 70_000; i++) big.append('x');
-                            await(ws.send(big.toString()));
-
-                            // Send a large binary message to exercise binary chunking and ensureBinaryCapacity
-                            java.nio.ByteBuffer bigBuf = java.nio.ByteBuffer.allocate(70_000);
-                            for (int i = 0; i < 70_000; i++) bigBuf.put((byte) (i & 0xFF));
-                            bigBuf.flip();
-                            await(ws.sendBinary(bigBuf));
-                        } catch (Throwable ignored) {}
+                            java.nio.ByteBuffer bigBinary = java.nio.ByteBuffer.allocate(90_000);
+                            for (int i = 0; i < 90_000; i++) bigBinary.put((byte) (i & 0xFF));
+                            bigBinary.flip();
+                            await(ws.sendBinary(bigBinary));
+                            receivedText.get();
+                            receivedBinaryBytes.get();
+                            textFragments.get();
+                            binaryBytes.get();
+                        }
 
                         // Reflectively touch private fields and methods of JVMWebsocketTransport to force metadata
                         try {
@@ -721,24 +857,34 @@ public final class JVMReachAllMain {
             "http-local-server",
             () -> {
                 final java.net.ServerSocket server = new java.net.ServerSocket(0);
+                server.setSoTimeout(2000);
                 Thread t = new Thread(() -> {
                     try {
-                        for (int i = 0; i < 2; i++) {
+                        for (int i = 0; i < 6; i++) {
                             java.net.Socket s = server.accept();
                             try {
                                 java.io.BufferedReader r = new java.io.BufferedReader(
                                     new java.io.InputStreamReader(s.getInputStream())
                                 );
+                                String requestLine = r.readLine();
                                 String line;
                                 while ((line = r.readLine()) != null && !line.isEmpty()) {}
-                                byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
                                 java.io.OutputStream os = s.getOutputStream();
-                                os.write(
-                                    ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n").getBytes(
+                                if (requestLine != null && requestLine.contains(" /redirect ")) {
+                                    os.write(
+                                        "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\n\r\n".getBytes(
                                             StandardCharsets.UTF_8
                                         )
-                                );
-                                os.write(body);
+                                    );
+                                } else {
+                                    byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+                                    os.write(
+                                        ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n").getBytes(
+                                            StandardCharsets.UTF_8
+                                        )
+                                    );
+                                    os.write(body);
+                                }
                                 os.flush();
                                 s.close();
                             } catch (Throwable ignored) {}
@@ -762,6 +908,43 @@ public final class JVMReachAllMain {
                         .body()
                         .close();
                 } catch (Throwable ignored) {}
+                try {
+                    await(
+                        platform.httpRequest(
+                            "POST",
+                            "http://127.0.0.1:" + port + "/bytes",
+                            "byte-array-body".getBytes(StandardCharsets.UTF_8),
+                            Duration.ofSeconds(5),
+                            Map.of("X-Reach-All", "bytes")
+                        )
+                    );
+                } catch (Throwable ignored) {}
+                try {
+                    await(
+                        platform.httpRequest(
+                            "POST",
+                            "http://127.0.0.1:" + port + "/buffer",
+                            ByteBuffer.wrap("byte-buffer-body".getBytes(StandardCharsets.UTF_8)),
+                            Duration.ofSeconds(5),
+                            Map.of("X-Reach-All", "buffer")
+                        )
+                    );
+                } catch (Throwable ignored) {}
+                try {
+                    await(
+                        platform.httpRequest(
+                            "GET",
+                            "http://127.0.0.1:" + port + "/redirect",
+                            Duration.ofSeconds(5),
+                            null
+                        )
+                    );
+                } catch (Throwable ignored) {}
+                try {
+                    t.join(1000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
                 return null;
             }
         );
@@ -813,6 +996,13 @@ public final class JVMReachAllMain {
                 Point.bytesFromPoint(g);
                 Point.liftX(g.toBytes());
                 Point.schnorrVerify(BigInteger.ONE, g, BigInteger.ONE);
+                Point.isInfinite(Point.infinityPoint());
+                Point.hasEvenY(g);
+                Point.isSquare(g.getY());
+                Point.hasSquareY(g);
+                Point.taggedHash("reach-all", new byte[] { 1, 2, 3 });
+                Point.mul(g, BigInteger.valueOf(-2));
+                Point.add(g, Point.infinityPoint());
                 return null;
             }
         );
@@ -860,6 +1050,7 @@ public final class JVMReachAllMain {
             "org.ngengine.platform.jvm.JVMNGEAllocatorGuard",
             "org.ngengine.platform.jvm.JVMRTCTransport",
             "org.ngengine.platform.jvm.JVMWebsocketTransport",
+            "org.ngengine.platform.jvm.STUNChecker",
             "org.ngengine.platform.jvm.FileSystemVStore",
             "org.ngengine.platform.jvm.Point",
             "org.ngengine.platform.jvm.Schnorr",
@@ -1106,6 +1297,53 @@ public final class JVMReachAllMain {
                     } catch (Throwable ignored) {}
                 } catch (Throwable ignored) {}
                 return null;
+            }
+        );
+    }
+
+    private static void exerciseStunChecker() {
+        safeRun(
+            "stun-checker-local-response",
+            () -> {
+                try (
+                    java.net.DatagramSocket server = new java.net.DatagramSocket(
+                        0,
+                        java.net.InetAddress.getByName("127.0.0.1")
+                    )
+                ) {
+                    server.setSoTimeout(2000);
+                    Thread responder = new Thread(() -> {
+                        try {
+                            byte[] requestBytes = new byte[64];
+                            java.net.DatagramPacket request = new java.net.DatagramPacket(
+                                requestBytes,
+                                requestBytes.length
+                            );
+                            server.receive(request);
+                            byte[] response = new byte[32];
+                            java.nio.ByteBuffer message = java.nio.ByteBuffer.wrap(response);
+                            message.putShort((short) 0x0101);
+                            message.putShort((short) 12);
+                            message.putInt(0x2112a442);
+                            message.put(requestBytes, 8, 12);
+                            message.putShort((short) 0x0020);
+                            message.putShort((short) 8);
+                            message.put((byte) 0);
+                            message.put((byte) 1);
+                            message.putShort((short) (server.getLocalPort() ^ 0x2112));
+                            byte[] address = java.net.InetAddress.getByName("127.0.0.1").getAddress();
+                            message.putInt(
+                                java.nio.ByteBuffer.wrap(address).getInt() ^ 0x2112a442
+                            );
+                            server.send(new java.net.DatagramPacket(response, response.length, request.getSocketAddress()));
+                        } catch (Throwable ignored) {}
+                    }, "nge-reachall-stun-responder");
+                    responder.setDaemon(true);
+                    responder.start();
+                    boolean reachable = STUNChecker.check("127.0.0.1:" + server.getLocalPort());
+                    responder.join(1000);
+                    return reachable;
+                }
             }
         );
     }
