@@ -255,12 +255,13 @@ public class TeaVMRTCTransport implements RTCTransport {
                     @Override
                     public AsyncTask<Void> write(ByteBuffer message) {
                         NGEPlatform platform = NGEUtils.getPlatform();
+                        ByteBuffer payload = message.slice();
                         return awaitChannelReady(nativeChannel)
                             .compose(_ignored ->
                                 platform.promisify(
                                     (res, rej) -> {
                                         try {
-                                            channel.send(message);
+                                            channel.send(TeaVMPlatform.directInput(payload));
                                             res.accept(null);
                                         } catch (Throwable e) {
                                             logger.log(Level.WARNING, "Error sending message", e);

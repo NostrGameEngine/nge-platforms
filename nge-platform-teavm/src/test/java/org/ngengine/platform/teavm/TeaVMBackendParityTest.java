@@ -559,6 +559,32 @@ public class TeaVMBackendParityTest {
 
     @Test
     @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void binaryTransportExposesOnlyRemainingBytes() {
+        TeaVMPlatform platform = installedPlatform();
+        ByteBuffer heap = ByteBuffer.wrap(new byte[] { 1, 2, 3, 4 }).asReadOnlyBuffer();
+        heap.position(1).mark().limit(3);
+        ByteBuffer input = TeaVMPlatform.directInput(heap);
+        assertTrue(input.isDirect());
+        assertEquals(2, input.capacity());
+        assertArrayEquals(new byte[] { 2, 3 }, bytes(input));
+        assertEquals(1, heap.position());
+        assertEquals(3, heap.limit());
+        heap.reset();
+        heap.position(3);
+        assertEquals(0, TeaVMPlatform.directInput(heap).capacity());
+
+        ByteBuffer storage = direct(platform, new byte[] { 5, 6, 7, 8 });
+        storage.position(1).limit(3);
+        ByteBuffer shared = TeaVMPlatform.directInput(storage.asReadOnlyBuffer());
+        storage.put(1, (byte) 9);
+        assertEquals(2, shared.capacity());
+        assertArrayEquals(new byte[] { 9, 7 }, bytes(shared));
+        assertEquals(1, storage.position());
+        assertEquals(3, storage.limit());
+    }
+
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
     public void nativeSchnorrHexPreservesVerificationAndKeyViews() {
         TeaVMPlatform platform = installedPlatform();
         byte[] secret = new byte[32];

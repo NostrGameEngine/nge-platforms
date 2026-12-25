@@ -987,7 +987,9 @@ public class TeaVMPlatform extends NGEPlatform {
         return body;
     }
 
-    private static ByteBuffer directInput(ByteBuffer input) {
+    // @JSBuffer exposes capacity, not position/limit. Share direct storage and
+    // copy only heap inputs, always exposing exactly the remaining bytes.
+    static ByteBuffer directInput(ByteBuffer input) {
         if (input == null) {
             throw new NullPointerException("input");
         }
@@ -1000,9 +1002,7 @@ public class TeaVMPlatform extends NGEPlatform {
         direct.limit(view.remaining());
         direct.put(view);
         direct.flip();
-        // @JSBuffer exposes a buffer's capacity, not its current limit. Slicing
-        // makes the JavaScript view cover exactly the caller's remaining bytes,
-        // including the zero-length case.
+        // The allocator reserves at least one byte even for empty input.
         return direct.slice();
     }
 

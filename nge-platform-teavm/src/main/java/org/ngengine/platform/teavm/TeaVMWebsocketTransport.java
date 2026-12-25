@@ -290,7 +290,8 @@ public class TeaVMWebsocketTransport implements WebsocketTransport {
     }
 
     @Override
-    public AsyncTask<Void> sendBinary(ByteBuffer data) {
+    public AsyncTask<Void> sendBinary(ByteBuffer message) {
+        ByteBuffer data = message.slice();
         return enqueueSend((res, rej) -> {
             try {
                 if (this.ws == null) {
@@ -310,7 +311,7 @@ public class TeaVMWebsocketTransport implements WebsocketTransport {
                     );
                     return;
                 }
-                this.ws.send(data.duplicate());
+                this.ws.send(TeaVMPlatform.directInput(data));
                 res.accept(null);
             } catch (Exception e) {
                 rej.accept(e);

@@ -33,6 +33,7 @@ package org.ngengine.platform.teavm;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -108,6 +109,25 @@ public class TeaVMWebsocketTransportUnitTest {
 
     @Test
     @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void sendsOnlyTheRequestedBinaryRange() throws Exception {
+        TeaVMWebsocketTransport transport = new TeaVMWebsocketTransport(new TeaVMTestPlatform());
+        JSObject socket = newBrowserSocketStub();
+        transport.setWs(socket);
+        ByteBuffer heap = ByteBuffer.wrap(new byte[] { 1, 2, -1, 4 }).asReadOnlyBuffer();
+        heap.position(1).limit(3);
+        transport.sendBinary(heap).await();
+        assertEquals(1, heap.position());
+        assertEquals(3, heap.limit());
+        transport.sendBinary(ByteBuffer.allocateDirect(4).putInt(0x00010203).flip().position(2)).await();
+        transport.sendBinary(ByteBuffer.allocate(0)).await();
+        assertEquals(3, getSentSize(socket));
+        assertEquals("2,255", getSentItem(socket, 0));
+        assertEquals("2,3", getSentItem(socket, 1));
+        assertEquals("", getSentItem(socket, 2));
+    }
+
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
     public void sendPreservesOrderUnderStressInBothDirections() throws Exception {
         TeaVMPlatform platform = new TeaVMTestPlatform();
         TeaVMWebsocketTransport transportA = new TeaVMWebsocketTransport(platform);
@@ -131,7 +151,8 @@ public class TeaVMWebsocketTransportUnitTest {
     }
 
     @JSBody(
-        script = "var sent=[]; return {sent: sent, getReadyState:function(){return 1;}, send:function(data){sent.push(String(data));}};"
+        script = "var sent=[]; return {sent:sent, readyState:1, send:function(data){"
+            + "sent.push(typeof data === 'string' ? data : String(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)));}};"
     )
     private static native JSObject newBrowserSocketStub();
 
