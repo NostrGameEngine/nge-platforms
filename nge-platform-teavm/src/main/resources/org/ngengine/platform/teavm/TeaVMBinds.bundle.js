@@ -12418,18 +12418,15 @@ var rtcCreateDataChannel = function rtcCreateDataChannel(conn /*RTCPeerConnectio
   if (protocol !== null && protocol !== undefined) {
     options.protocol = String(protocol);
   }
-  var hasMaxRetransmits = Number(maxRetransmits) >= 0;
-  var hasMaxPacketLifeTime = Number(maxPacketLifeTimeMs) >= 0;
-  if (hasMaxRetransmits) {
-    options.maxRetransmits = Number(maxRetransmits);
-  }
-  if (hasMaxPacketLifeTime) {
-    options.maxPacketLifeTime = Number(maxPacketLifeTimeMs);
-  }
 
-  // Browser WebRTC has no standalone "reliable=false" switch.
-  if (!reliable && !hasMaxRetransmits && !hasMaxPacketLifeTime) {
-    options.maxRetransmits = 0;
+  // Both limits must be absent for reliable delivery. Zero retries is not
+  // the browser's default, even though NGE also passes 0 for unused limits.
+  if (!reliable) {
+    if (Number(maxPacketLifeTimeMs) >= 0) {
+      options.maxPacketLifeTime = Number(maxPacketLifeTimeMs);
+    } else {
+      options.maxRetransmits = Number(maxRetransmits) >= 0 ? Number(maxRetransmits) : 0;
+    }
   }
   return conn.createDataChannel(label, options);
 };

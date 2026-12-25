@@ -43,6 +43,7 @@ import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.ngengine.platform.SafeFlag;
+import org.ngengine.platform.teavm.webrtc.RTCPeerConnection;
 import org.teavm.classlib.PlatformDetector;
 import org.teavm.interop.Address;
 import org.teavm.jso.JSBody;
@@ -534,6 +535,27 @@ public class TeaVMBackendParityTest {
             assertTrue("Non-object JSON root accepted: " + json, rejected);
         }
     }
+
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void reliableChannelsOmitBothRetransmissionLimits() {
+        RTCPeerConnection peer = mockChannelOptions();
+        var control = TeaVMBinds.rtcCreateDataChannel(peer, "default", null, true, true, 0, -1);
+        assertTrue(TeaVMBinds.rtcDataChannelIsReliable(control));
+        assertTrue(TeaVMBinds.rtcDataChannelIsOrdered(control));
+        var reliable = TeaVMBinds.rtcCreateDataChannel(peer, "reliable", "", true, true, 0, 0);
+        assertTrue(TeaVMBinds.rtcDataChannelIsReliable(reliable));
+
+        var realtime = TeaVMBinds.rtcCreateDataChannel(peer, "realtime", "", false, false, 0, -1);
+        assertEquals(0, TeaVMBinds.rtcDataChannelGetMaxRetransmits(realtime));
+        assertEquals(-1, TeaVMBinds.rtcDataChannelGetMaxPacketLifeTime(realtime));
+        var timed = TeaVMBinds.rtcCreateDataChannel(peer, "timed", "", true, false, 0, 250);
+        assertEquals(-1, TeaVMBinds.rtcDataChannelGetMaxRetransmits(timed));
+        assertEquals(250, TeaVMBinds.rtcDataChannelGetMaxPacketLifeTime(timed));
+    }
+
+    @JSBody(script = "return {createDataChannel: function(label, options) { return options; }};")
+    private static native RTCPeerConnection mockChannelOptions();
 
     @Test
     @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
