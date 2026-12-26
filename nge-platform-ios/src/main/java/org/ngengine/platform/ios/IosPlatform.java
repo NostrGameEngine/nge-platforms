@@ -59,6 +59,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -968,6 +969,14 @@ public class IosPlatform extends NGEPlatform {
 
         @Override
         public void close() {}
+    }
+
+    @Override
+    public Executor getExecutor(Object hint, boolean compute, int minThreads, int maxThreads) {
+        if (!compute && minThreads == -1 && maxThreads == -1) {
+            return namedExecutor(hint, executor::execute);
+        }
+        return namedExecutor(hint, workerPool(compute, minThreads, maxThreads));
     }
 
     @Override

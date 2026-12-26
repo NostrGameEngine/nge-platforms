@@ -51,6 +51,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -899,6 +900,11 @@ public class AndroidThreadedPlatform extends NGEPlatform {
         public void close() {
             executor.shutdown();
         }
+    }
+
+    @Override
+    public Executor getExecutor(Object hint, boolean compute, int minThreads, int maxThreads) {
+        return namedExecutor(hint, workerPool(compute, minThreads, maxThreads));
     }
 
     @Override

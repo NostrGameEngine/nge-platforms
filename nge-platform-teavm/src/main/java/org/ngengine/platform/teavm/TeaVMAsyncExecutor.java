@@ -31,7 +31,9 @@
 package org.ngengine.platform.teavm;
 
 import java.util.ArrayDeque;
+import java.util.Objects;
 import java.util.concurrent.Callable;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.ngengine.platform.AsyncExecutor;
 import org.ngengine.platform.AsyncTask;
@@ -94,23 +96,32 @@ final class TeaVMAsyncExecutor implements AsyncExecutor {
                     reject.accept(failure);
                 }
             };
-            Worker worker = idle.pollFirst();
-            if (worker == null) {
-                worker = new Worker();
-                worker.job = job;
-                Thread thread = new Thread(worker);
-                thread.setName("TeaVM Executor");
-                thread.setPriority(Thread.NORM_PRIORITY);
-                thread.start();
-            } else {
-                worker.job = job;
-                JSObject signal = worker.signal;
-                // Use a macrotask to yield to browser I/O and rendering. Only the
-                // private wakeup runs in the JS callback; user code resumes in its
-                // managed thread through the native promise continuation.
-                TeaVMBinds.runSoon(() -> TeaVMBinds.resolvePromise(signal));
-            }
+            execute(job);
         });
+    }
+
+    /**
+     * Schedule a plain task on a managed TeaVM thread without allocating a promise for the result.
+     */
+    void execute(Runnable job) {
+        Objects.requireNonNull(job);
+        if (closed) throw new RejectedExecutionException("Executor already shut down");
+        Worker worker = idle.pollFirst();
+        if (worker == null) {
+            worker = new Worker();
+            worker.job = job;
+            Thread thread = new Thread(worker);
+            thread.setName("TeaVM Executor");
+            thread.setPriority(Thread.NORM_PRIORITY);
+            thread.start();
+        } else {
+            worker.job = job;
+            JSObject signal = worker.signal;
+            // Use a macrotask to yield to browser I/O and rendering. Only the
+            // private wakeup runs in the JS callback; user code resumes in its
+            // managed thread through the native promise continuation.
+            TeaVMBinds.runSoon(() -> TeaVMBinds.resolvePromise(signal));
+        }
     }
 
     @Override

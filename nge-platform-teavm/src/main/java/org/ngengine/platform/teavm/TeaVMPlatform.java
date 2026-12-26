@@ -36,6 +36,7 @@ import java.io.InputStream;
 import java.lang.ref.Cleaner;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -47,7 +48,9 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.ngengine.platform.AsyncExecutor;
@@ -86,7 +89,8 @@ public class TeaVMPlatform extends NGEPlatform {
     private static final NGEAllocator allocator = new TeaVMNGEAllocator();
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(60);
     private static final Cleaner CLEANER = Cleaner.create();
-    private AsyncExecutor defaultExecutor = newAsyncExecutor();
+    private final TeaVMAsyncExecutor defaultExecutor = new TeaVMAsyncExecutor(this);
+    private final Map<Integer, Executor> limitedExecutors = new LinkedHashMap<>();
 
     @Override
     public NGEAllocator getNativeAllocator() {
@@ -737,6 +741,39 @@ public class TeaVMPlatform extends NGEPlatform {
     @Override
     public AsyncTask<Boolean> schnorrVerifyAsync(String data, String sign, ByteBuffer pubKey) {
         return runAsync(() -> schnorrVerify(data, sign, pubKey));
+    }
+
+    @Override
+    public Executor getExecutor(Object hint, boolean compute, int minThreads, int maxThreads) {
+        // Browser threads cooperate on one event loop. Never run the task inline.
+        validateExecutorBounds(minThreads, maxThreads);
+        if (maxThreads == -1) return namedExecutor(hint, defaultExecutor::execute);
+        // There are no native threads to reserve. Bound the number of logical
+        // jobs in flight, including jobs suspended by an asynchronous await.
+        Executor executor = limitedExecutors.computeIfAbsent(maxThreads, limit -> new Executor() {
+            private final ArrayDeque<Runnable> waiting = new ArrayDeque<>();
+            private int active;
+
+            @Override
+            public void execute(Runnable task) {
+                Objects.requireNonNull(task);
+                if (active == limit) {
+                    if (waiting.size() >= 1024) throw new RejectedExecutionException("Executor queue full");
+                    waiting.addLast(task);
+                    return;
+                }
+                active++;
+                defaultExecutor.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        active--;
+                        if (!waiting.isEmpty()) execute(waiting.removeFirst());
+                    }
+                });
+            }
+        });
+        return namedExecutor(hint, executor);
     }
 
     @Override

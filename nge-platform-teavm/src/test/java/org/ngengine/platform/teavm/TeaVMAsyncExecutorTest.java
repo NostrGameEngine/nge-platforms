@@ -1,7 +1,9 @@
 package org.ngengine.platform.teavm;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
+import java.util.concurrent.Executor;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.teavm.junit.JsModuleTest;
@@ -15,6 +17,26 @@ import org.teavm.junit.TeaVMTestRunner;
 @JsModuleTest
 @SkipJVM
 public class TeaVMAsyncExecutorTest {
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void namedExecutorQueuesWhileTheOnlyWorkerIsSuspended() throws Exception {
+        TeaVMPlatform platform = new TeaVMPlatform();
+        Executor first = platform.getExecutor("generation", 1);
+        Executor second = platform.getExecutor("planning", true, 1, 1);
+        StringBuilder order = new StringBuilder();
+        first.execute(() -> {
+            order.append(Thread.currentThread().getName());
+            TeaVMBinds.delayPromise(10).await();
+            order.append("-done");
+        });
+        second.execute(() -> order.append("/").append(Thread.currentThread().getName()));
+        assertTrue(order.length() == 0);
+        for (int i = 0; i < 100 && order.indexOf("/") == -1; i++) {
+            Thread.sleep(10);
+        }
+        assertEquals("generation-done/planning", order.toString());
+    }
+
     @Test
     @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js", as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
     public void backgroundWorkersDoNotInheritInputPriorityIncludingWhenReused() throws Exception {

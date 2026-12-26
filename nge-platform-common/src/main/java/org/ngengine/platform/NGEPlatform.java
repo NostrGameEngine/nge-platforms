@@ -38,10 +38,15 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -64,6 +69,7 @@ public abstract class NGEPlatform {
     private static volatile NGEPlatform platform;
     private static final Logger logger = Logger.getLogger(NGEPlatform.class.getName());
     private static final MemoryLimits DEFAULT_MEMORY_LIMITS = new MemoryLimits();
+    private final Map<String, Executor> workerPools = new HashMap<>();
 
     public static synchronized void set(NGEPlatform platform) {
         if (NGEPlatform.platform != null) throw new IllegalStateException("Platform already set");
@@ -394,6 +400,151 @@ public abstract class NGEPlatform {
 
     public ByteBuffer randomBytesBuffer(int n) {
         return wrapBinaryResult(randomBytes(n));
+    }
+
+    public final Executor getExecutor() {
+        return getExecutor(null, true, -1, -1);
+    }
+
+    public final Executor getExecutor(int threads) {
+        return getExecutor(null, true, threads, threads);
+    }
+
+    public final Executor getExecutor(int minThreads, int maxThreads) {
+        return getExecutor(null, true, minThreads, maxThreads);
+    }
+
+    public final Executor getExecutor(boolean compute) {
+        return getExecutor(null, compute, -1, -1);
+    }
+
+    public final Executor getExecutor(boolean compute, int threads) {
+        return getExecutor(null, compute, threads, threads);
+    }
+
+    public final Executor getExecutor(boolean compute, int minThreads, int maxThreads) {
+        return getExecutor(null, compute, minThreads, maxThreads);
+    }
+
+    public final Executor getExecutor(Object hint) {
+        return getExecutor(hint, true, -1, -1);
+    }
+
+    public final Executor getExecutor(Object hint, int threads) {
+        return getExecutor(hint, true, threads, threads);
+    }
+
+    public final Executor getExecutor(Object hint, int minThreads, int maxThreads) {
+        return getExecutor(hint, true, minThreads, maxThreads);
+    }
+
+    public final Executor getExecutor(Object hint, boolean compute) {
+        return getExecutor(hint, compute, -1, -1);
+    }
+
+    public final Executor getExecutor(Object hint, boolean compute, int threads) {
+        return getExecutor(hint, compute, threads, threads);
+    }
+
+    /**
+     * Returns a platform-owned executor. The hint is passed through unchanged;
+     * its string representation names the work. The platform may share workers.
+     * Omitted options select computation and automatic sizing.
+     *
+     * @param hint optional caller, class or task name
+     * @param compute true for CPU work, false for tasks that may block
+     * @param minThreads core workers, or -1 for the platform default
+     * @param maxThreads maximum workers, or -1 for the platform default
+     * @return an executor that the caller must not shut down
+     * @throws IllegalArgumentException if a bound is not positive or -1, or the bounds are reversed
+     */
+    public abstract Executor getExecutor(Object hint, boolean compute, int minThreads, int maxThreads);
+
+    protected static void validateExecutorBounds(int minThreads, int maxThreads) {
+        if ((minThreads != -1 && minThreads < 1) || (maxThreads != -1 && maxThreads < 1)
+            || (maxThreads != -1 && minThreads > maxThreads)) {
+            throw new IllegalArgumentException("Invalid executor worker range: " + minThreads + ".." + maxThreads);
+        }
+    }
+
+    /**
+     * Name the task only while it is running. Shared workers must not retain
+     * the previous caller's name or a reference to the caller itself.
+     */
+    protected static Executor namedExecutor(Object hint, Executor executor) {
+        if (hint == null) return executor;
+        String name = hint.toString();
+        return task -> {
+            Objects.requireNonNull(task);
+            executor.execute(() -> {
+                Thread thread = Thread.currentThread();
+                String previous = thread.getName();
+                thread.setName(name);
+                try {
+                    task.run();
+                } finally {
+                    thread.setName(previous);
+                }
+            });
+        };
+    }
+
+    /**
+     * Shares native workers by workload and resolved bounds, not by caller.
+     * A task must never fall back to running on the submitting render thread.
+     */
+    protected final synchronized Executor workerPool(boolean compute, int minThreads, int maxThreads) {
+        validateExecutorBounds(minThreads, maxThreads);
+        int processors = Runtime.getRuntime().availableProcessors();
+        int defaultMax = compute ? Math.max(1, Math.min(4, processors / 2)) : Math.max(4, Math.min(16, processors * 2));
+        int max = maxThreads == -1 ? Math.max(minThreads, defaultMax) : maxThreads;
+        int min = minThreads == -1 ? (compute ? max : Math.min(2, max)) : minThreads;
+        String key = (compute ? "nge-compute-" : "nge-io-") + min + "-" + max;
+        Executor existing = workerPools.get(key);
+        if (existing != null) return existing;
+
+        AtomicInteger sequence = new AtomicInteger();
+        WorkerQueue queue = new WorkerQueue();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(min, max, 30, TimeUnit.SECONDS, queue, task -> {
+            Thread worker = new Thread(task, key + "-" + sequence.incrementAndGet());
+            worker.setDaemon(true);
+            worker.setPriority(Thread.NORM_PRIORITY);
+            return worker;
+        });
+        queue.pool = pool;
+        // Another submitter may take the last worker slot between offer and addWorker.
+        pool.setRejectedExecutionHandler((task, owner) -> {
+            if (owner.isShutdown() || !queue.enqueue(task)) {
+                throw new java.util.concurrent.RejectedExecutionException("Executor queue full: " + key);
+            }
+        });
+        Executor executor = pool::execute;
+        workerPools.put(key, executor);
+        return executor;
+    }
+
+    /**
+     * Grow to the requested maximum when all workers are busy. The default
+     * ThreadPoolExecutor policy only grows once the entire queue is full.
+     */
+    private static final class WorkerQueue extends LinkedBlockingQueue<Runnable> {
+        private static final long serialVersionUID = 1L;
+        private transient ThreadPoolExecutor pool;
+
+        WorkerQueue() {
+            super(1024);
+        }
+
+        @Override
+        public boolean offer(Runnable task) {
+            int workers = pool.getPoolSize();
+            if (workers < pool.getMaximumPoolSize() && pool.getActiveCount() + size() >= workers) return false;
+            return super.offer(task);
+        }
+
+        boolean enqueue(Runnable task) {
+            return super.offer(task);
+        }
     }
 
     public final AsyncExecutor newAsyncExecutor() {
