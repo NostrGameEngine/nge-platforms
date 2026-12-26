@@ -5381,6 +5381,35 @@
                     ]
                 },
                 {
+                    "name": "diagnosticsCanBeDisabledWithoutDisablingOrdinaryAssertions",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "diagnosticsFollowAssertions",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.TestDebugCode",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "assertionWrappedDiagnosticsFollowCallerAssertions",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
                     "name": "diagnosticsFollowAssertions",
                     "parameterTypes": [
                         
@@ -6128,6 +6157,35 @@
             ]
         },
         {
+            "type": "org.ngengine.platform.jvm.JVMShutdownTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "cleanupRunsOnceInOrderWhileTransportsAreAvailable",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "sharedPoolsRemainAvailableForCleanupAndRejectNewWorkAfterShutdown",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "stuckCallbackCannotHoldUpExecutorShutdownOrRunLaterCallbacks",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport",
             "fields": [
                 {
@@ -6619,6 +6677,41 @@
                 },
                 {
                     "name": "securityAndRuntimeStateSensitiveClassesAreRuntimeInitialized",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.PlatformExecutorTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "boundsCanBeAutomaticButNotZeroOrReversed",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "closePlatform",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "defaultWorkReusesComputeWorkersAndBlockingTasksUseVirtualThreads",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "elasticWorkersGrowUnderLoadAndQueueBeyondMaximum",
                     "parameterTypes": [
                         
                     ]
