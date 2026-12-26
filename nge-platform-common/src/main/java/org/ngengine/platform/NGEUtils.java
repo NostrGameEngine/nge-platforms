@@ -49,6 +49,12 @@ public class NGEUtils {
 
     private static final Logger logger = Logger.getLogger(NGEUtils.class.getName());
     private static final char[] HEX_ARRAY = "0123456789abcdef".toCharArray();
+    private static volatile boolean debugCodeEnabled = Boolean.parseBoolean(System.getProperty("nge-platforms.debugCode", "true"));
+
+    /** Enable or skip diagnostics inside dbg() without changing ordinary assertions or validation. */
+    public static void setDebugCodeEnabled(boolean enabled) {
+        debugCodeEnabled = enabled;
+    }
 
     public static void setPlatform(NGEPlatform platform) {
         NGEPlatform.set(platform);
@@ -697,6 +703,7 @@ public class NGEUtils {
      * }</pre>
      */
     public static boolean dbg(Runnable r) {
+        if (!debugCodeEnabled) return true;
         assert ((Supplier<Boolean>) () -> {
             try {
                 r.run();
