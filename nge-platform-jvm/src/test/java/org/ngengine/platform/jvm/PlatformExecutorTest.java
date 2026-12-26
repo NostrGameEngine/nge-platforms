@@ -43,11 +43,16 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import org.junit.After;
 import org.junit.Test;
-import org.ngengine.platform.NGEPlatform;
 
 public class PlatformExecutorTest {
-    private final NGEPlatform platform = new JVMAsyncPlatform();
+    private final JVMAsyncPlatform platform = new JVMAsyncPlatform();
+
+    @After
+    public void closePlatform() {
+        platform.shutdown();
+    }
 
     @Test
     public void defaultWorkReusesComputeWorkersAndBlockingTasksUseVirtualThreads() throws Exception {

@@ -45,6 +45,7 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -69,7 +70,8 @@ public abstract class NGEPlatform {
     private static volatile NGEPlatform platform;
     private static final Logger logger = Logger.getLogger(NGEPlatform.class.getName());
     private static final MemoryLimits DEFAULT_MEMORY_LIMITS = new MemoryLimits();
-    private final Map<String, Executor> workerPools = new HashMap<>();
+    private final Map<String, WorkerQueue> workerPools = new HashMap<>();
+    private boolean workerPoolsClosed;
 
     public static synchronized void set(NGEPlatform platform) {
         if (NGEPlatform.platform != null) throw new IllegalStateException("Platform already set");
@@ -495,13 +497,14 @@ public abstract class NGEPlatform {
      */
     protected final synchronized Executor workerPool(boolean compute, int minThreads, int maxThreads) {
         validateExecutorBounds(minThreads, maxThreads);
+        if (workerPoolsClosed) throw new RejectedExecutionException("Platform workers already shut down");
         int processors = Runtime.getRuntime().availableProcessors();
         int defaultMax = compute ? Math.max(1, Math.min(4, processors / 2)) : Math.max(4, Math.min(16, processors * 2));
         int max = maxThreads == -1 ? Math.max(minThreads, defaultMax) : maxThreads;
         int min = minThreads == -1 ? (compute ? max : Math.min(2, max)) : minThreads;
         String key = (compute ? "nge-compute-" : "nge-io-") + min + "-" + max;
-        Executor existing = workerPools.get(key);
-        if (existing != null) return existing;
+        WorkerQueue existing = workerPools.get(key);
+        if (existing != null) return existing.executor;
 
         AtomicInteger sequence = new AtomicInteger();
         WorkerQueue queue = new WorkerQueue();
@@ -514,13 +517,19 @@ public abstract class NGEPlatform {
         queue.pool = pool;
         // Another submitter may take the last worker slot between offer and addWorker.
         pool.setRejectedExecutionHandler((task, owner) -> {
-            if (owner.isShutdown() || !queue.enqueue(task)) {
-                throw new java.util.concurrent.RejectedExecutionException("Executor queue full: " + key);
+            if (owner.isShutdown() || !queue.enqueue(task) || (owner.isShutdown() && owner.remove(task))) {
+                throw new RejectedExecutionException("Executor closed or queue full: " + key);
             }
         });
-        Executor executor = pool::execute;
-        workerPools.put(key, executor);
-        return executor;
+        queue.executor = pool::execute;
+        workerPools.put(key, queue);
+        return queue.executor;
+    }
+
+    protected final synchronized void shutdownWorkerPools() {
+        workerPoolsClosed = true;
+        for (WorkerQueue queue : workerPools.values()) queue.pool.shutdownNow();
+        workerPools.clear();
     }
 
     /**
@@ -530,6 +539,7 @@ public abstract class NGEPlatform {
     private static final class WorkerQueue extends LinkedBlockingQueue<Runnable> {
         private static final long serialVersionUID = 1L;
         private transient ThreadPoolExecutor pool;
+        private transient Executor executor;
 
         WorkerQueue() {
             super(1024);

@@ -1026,7 +1026,11 @@ public class JVMAsyncPlatform extends NGEPlatform {
             try {
                 shutdownWebsocketHttpClient();
             } finally {
-                executor.shutdownNow();
+                try {
+                    shutdownWorkerPools();
+                } finally {
+                    executor.shutdownNow();
+                }
             }
         }
     }
