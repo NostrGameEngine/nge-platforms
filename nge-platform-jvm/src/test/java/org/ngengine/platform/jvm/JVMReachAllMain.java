@@ -68,6 +68,9 @@ public final class JVMReachAllMain {
     private JVMReachAllMain() {}
 
     public static void main(String[] args) throws Exception {
+        try {
+            System.setProperty("nge-platforms.allowLoopbackInURIs", "true");
+        } catch (SecurityException ignored) {}
         JVMAsyncPlatform platform = new JVMAsyncPlatform();
         try {
             NGEPlatform.set(platform);
@@ -84,6 +87,14 @@ public final class JVMReachAllMain {
         exerciseAsyncAndTasks(platform);
         exerciseStorage(platform);
         exerciseTransports(platform);
+        safeRun("local-websocket-client", () -> {
+            JVMReachAllLocalTransportHarness.exerciseWebSocket(platform);
+            return null;
+        });
+        safeRun("local-stun-client", () -> {
+            JVMReachAllLocalTransportHarness.exerciseStunChecker();
+            return null;
+        });
         exerciseHttpRequests(platform);
         exerciseClipboardAndBrowser(platform);
         exerciseUtilityClasses(platform);
@@ -98,6 +109,8 @@ public final class JVMReachAllMain {
 
         safeRun("sha256-string", () -> platform.sha256("reach-all"));
         safeRun("sha256-bytes", () -> platform.sha256(message));
+        safeRun("sha256-byte-buffer", () -> platform.sha256(ByteBuffer.wrap(message)));
+        safeRun("json-escaping-support", platform::supportsMinimalJSONEscaping);
         safeRun("to-json-collection", () -> platform.toJSON(List.of("a", "b", "c")));
         safeRun(
             "to-json-map",
@@ -136,7 +149,46 @@ public final class JVMReachAllMain {
             }
         );
         safeRun("secp256k1-shared-secret", () -> platform.secp256k1SharedSecret(privateKey, publicKey));
+        safeRun(
+            "secp256k1-recoverable-signature",
+            () -> {
+                byte[] hash = platform.sha256(message);
+                byte[] compressed = platform.secp256k1PublicKeyCreate(privateKey, true);
+                byte[] uncompressed = platform.secp256k1PublicKeyCreate(privateKey, false);
+                if (
+                    !platform.secp256k1PrivateKeyVerify(privateKey) ||
+                    !platform.secp256k1PublicKeyVerify(compressed) ||
+                    !platform.secp256k1PublicKeyVerify(uncompressed)
+                ) {
+                    throw new IllegalStateException("Generated secp256k1 keys did not validate");
+                }
+                org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature signed =
+                    platform.secp256k1SignRecoverable(hash, privateKey);
+                return platform.secp256k1RecoverPublicKey(
+                    hash,
+                    signed.getSignature64(),
+                    signed.getRecoveryId(),
+                    true
+                );
+            }
+        );
+        safeRun(
+            "prepared-schnorr-signer",
+            () -> {
+                org.ngengine.platform.SchnorrSigner signer = platform.createSchnorrSigner(() -> ByteBuffer.wrap(privateKey));
+                String signature = await(signer.sign(messageHex));
+                return platform.schnorrVerify(messageHex, signature, publicKey);
+            }
+        );
         safeRun("hmac", () -> platform.hmac(platform.randomBytes(32), message, "suffix".getBytes(StandardCharsets.UTF_8)));
+        safeRun(
+            "hmac-byte-buffers",
+            () -> platform.hmac(
+                ByteBuffer.wrap(platform.randomBytes(32)),
+                ByteBuffer.wrap(message),
+                ByteBuffer.wrap("suffix".getBytes(StandardCharsets.UTF_8))
+            )
+        );
         safeRun(
             "hkdf",
             () -> {
@@ -196,8 +248,32 @@ public final class JVMReachAllMain {
             "allocator-calloc-realloc-free",
             () -> {
                 ByteBuffer buf = platform.getNativeAllocator().calloc(1, 64);
+                platform.getNativeAllocator().address(buf);
                 ByteBuffer resized = platform.getNativeAllocator().realloc(buf, 128);
-                platform.getNativeAllocator().free(resized);
+                platform.getNativeAllocator().free(resized != null ? resized : buf);
+                ByteBuffer aligned = platform.getNativeAllocator().mallocAligned(32, 16);
+                platform.getNativeAllocator().free(aligned);
+                return null;
+            }
+        );
+        safeRun(
+            "allocator-raw-paths",
+            () -> {
+                JVMNGEAllocator allocator = (JVMNGEAllocator) platform.getNativeAllocator();
+                allocator.rawAddressesAreNative();
+                allocator.mallocFunctionPointer();
+                allocator.callocFunctionPointer();
+                allocator.reallocFunctionPointer();
+                allocator.freeFunctionPointer();
+                allocator.alignedAllocFunctionPointer();
+                allocator.alignedFreeFunctionPointer();
+                long allocated = allocator.mallocRaw(32);
+                long resized = allocator.reallocRaw(allocated, 64);
+                allocator.freeRaw(resized);
+                long zeroed = allocator.callocRaw(1, 32);
+                allocator.freeRaw(zeroed);
+                long aligned = allocator.mallocAlignedRaw(16, 32);
+                allocator.freeAlignedRaw(aligned);
                 return null;
             }
         );
@@ -220,13 +296,15 @@ public final class JVMReachAllMain {
                     java.util.function.LongSupplier nowSupplier = System::currentTimeMillis;
                     Runnable noOp = () -> {};
                     JVMNGEAllocatorGuard.setTestHooks(zeroSupplier, nowSupplier, noOp);
-                } catch (Throwable ignored) {}
-                try {
                     JVMNGEAllocatorGuard.resetStateForTests();
-                } catch (Throwable ignored) {}
-                try {
                     JVMNGEAllocatorGuard.getSoftBudgetForTests();
                 } catch (Throwable ignored) {}
+                finally {
+                    try {
+                        JVMNGEAllocatorGuard.setTestHooks(null, null, null);
+                        JVMNGEAllocatorGuard.resetStateForTests();
+                    } catch (Throwable ignored) {}
+                }
                 return null;
             }
         );
@@ -860,6 +938,8 @@ public final class JVMReachAllMain {
             "org.ngengine.platform.jvm.JVMNGEAllocatorGuard",
             "org.ngengine.platform.jvm.JVMRTCTransport",
             "org.ngengine.platform.jvm.JVMWebsocketTransport",
+            "org.ngengine.platform.jvm.JVMNetworkSecurity",
+            "org.ngengine.platform.jvm.STUNChecker",
             "org.ngengine.platform.jvm.FileSystemVStore",
             "org.ngengine.platform.jvm.Point",
             "org.ngengine.platform.jvm.Schnorr",
