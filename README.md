@@ -76,6 +76,17 @@ assertions and skip those diagnostics, start with `-ea -Dnge-platforms.debugCode
 Use `NGEUtils.setDebugCodeEnabled(boolean)` to change this flag at runtime.
 Enabling the flag leaves the JVM's assertion settings in effect.
 
+## JVM shutdown
+
+Use `JVMAsyncPlatform.registerBeforeShutdown(Runnable)` for short cleanup tasks
+that depend on the platform executor or WebSockets. The returned action removes
+that registration. Invoke it when normal application cleanup has already run.
+
+At JVM shutdown the callbacks run in order on one daemon thread. They share a
+three-second budget. If time runs out the hook interrupts the worker and shuts
+down the transports and executor. A callback that ignores interruption can still
+be running when this happens. Bound each operation and make cleanup idempotent.
+
 ## Compatibility
 
 | module | platform | jvm |

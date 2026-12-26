@@ -48,6 +48,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.text.Normalizer;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
@@ -967,6 +968,72 @@ public class JVMAsyncPlatform extends NGEPlatform {
 
     protected ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
+    private static final Duration CLEANUP_TIMEOUT = Duration.ofSeconds(3);
+    private final List<Runnable> beforeShutdown = new ArrayList<>();
+    private boolean shutdownStarted;
+
+    /**
+     * Registers application cleanup that requires the platform executor or
+     * WebSocket client. Callbacks run in registration order on a daemon thread
+     * with a shared three-second budget. Honor interruption and bound blocking calls.
+     * Run the returned action to unregister before shutdown begins.
+     */
+    public Runnable registerBeforeShutdown(Runnable cleanup) {
+        Runnable registered = Objects.requireNonNull(cleanup)::run;
+        synchronized (beforeShutdown) {
+            if (shutdownStarted) {
+                throw new IllegalStateException("Platform shutdown has started");
+            }
+            beforeShutdown.add(registered);
+        }
+        return () -> {
+            synchronized (beforeShutdown) {
+                beforeShutdown.remove(registered);
+            }
+        };
+    }
+
+    void shutdown() {
+        List<Runnable> callbacks;
+        synchronized (beforeShutdown) {
+            if (shutdownStarted) return;
+            shutdownStarted = true;
+            callbacks = List.copyOf(beforeShutdown);
+            beforeShutdown.clear();
+        }
+
+        try {
+            if (callbacks.isEmpty()) return;
+            // Keep the hook free to retire the transports even if cleanup never returns.
+            long deadline = System.nanoTime() + CLEANUP_TIMEOUT.toNanos();
+            Thread worker = Thread.ofPlatform().name("nge-jvm-cleanup").daemon().start(() -> {
+                for (Runnable callback : callbacks) {
+                    if (System.nanoTime() - deadline >= 0 || Thread.currentThread().isInterrupted()) return;
+                    try {
+                        callback.run();
+                    } catch (RuntimeException | Error failure) {
+                        logger.log(Level.SEVERE, "Pre-shutdown cleanup failed", failure);
+                    }
+                }
+            });
+            try {
+                if (!worker.join(CLEANUP_TIMEOUT)) {
+                    worker.interrupt();
+                    logger.warning("Pre-shutdown cleanup exceeded its three-second budget");
+                }
+            } catch (InterruptedException interrupted) {
+                worker.interrupt();
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            try {
+                shutdownWebsocketHttpClient();
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
     // One client per platform, independent of individual transport executors.
     // HTTP fetch clients retain their existing configuration and ownership.
     private HttpClient websocketHttpClient;
@@ -989,14 +1056,7 @@ public class JVMAsyncPlatform extends NGEPlatform {
     }
 
     {
-        Thread shutdownHook = new Thread(
-            () -> {
-                logger.fine("Shutting down executor service...");
-                shutdownWebsocketHttpClient();
-                executor.shutdownNow();
-            },
-            "nge-jvm-async-shutdown-hook"
-        );
+        Thread shutdownHook = new Thread(this::shutdown, "nge-jvm-async-shutdown-hook");
         shutdownHook.setDaemon(true);
         Runtime.getRuntime().addShutdownHook(shutdownHook);
     }
