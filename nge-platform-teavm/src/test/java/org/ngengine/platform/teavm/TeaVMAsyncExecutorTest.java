@@ -1,6 +1,7 @@
 package org.ngengine.platform.teavm;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.concurrent.Executor;
@@ -24,9 +25,12 @@ public class TeaVMAsyncExecutorTest {
         Executor first = platform.getExecutor("generation", 1);
         Executor second = platform.getExecutor("planning", true, 1, 1);
         StringBuilder order = new StringBuilder();
+        boolean[] managed = new boolean[2];
         first.execute(() -> {
+            managed[0] = TeaVMAsyncExecutor.isWorkerThread();
             order.append(Thread.currentThread().getName());
             TeaVMBinds.delayPromise(10).await();
+            managed[1] = TeaVMAsyncExecutor.isWorkerThread();
             order.append("-done");
         });
         second.execute(() -> order.append("/").append(Thread.currentThread().getName()));
@@ -35,6 +39,8 @@ public class TeaVMAsyncExecutorTest {
             Thread.sleep(10);
         }
         assertEquals("generation-done/planning", order.toString());
+        assertTrue(managed[0] && managed[1]);
+        assertFalse(TeaVMAsyncExecutor.isWorkerThread());
     }
 
     @Test

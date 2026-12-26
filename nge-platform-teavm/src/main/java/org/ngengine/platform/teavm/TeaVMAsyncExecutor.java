@@ -56,7 +56,11 @@ final class TeaVMAsyncExecutor implements AsyncExecutor {
         this.platform = platform;
     }
 
-    private final class Worker implements Runnable {
+    static boolean isWorkerThread() {
+        return Thread.currentThread() instanceof Worker;
+    }
+
+    private final class Worker extends Thread {
 
         Runnable job;
         JSObject signal;
@@ -110,10 +114,9 @@ final class TeaVMAsyncExecutor implements AsyncExecutor {
         if (worker == null) {
             worker = new Worker();
             worker.job = job;
-            Thread thread = new Thread(worker);
-            thread.setName("TeaVM Executor");
-            thread.setPriority(Thread.NORM_PRIORITY);
-            thread.start();
+            worker.setName("TeaVM Executor");
+            worker.setPriority(Thread.NORM_PRIORITY);
+            worker.start();
         } else {
             worker.job = job;
             JSObject signal = worker.signal;

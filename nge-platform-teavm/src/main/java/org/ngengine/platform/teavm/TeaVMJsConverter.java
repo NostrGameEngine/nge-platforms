@@ -398,7 +398,7 @@ public class TeaVMJsConverter {
     }
 
     private static void yieldLargeConversion() {
-        if ((++conversionWork & 127) == 0 && "TeaVM Executor".equals(Thread.currentThread().getName())) {
+        if ((++conversionWork & 127) == 0 && TeaVMAsyncExecutor.isWorkerThread()) {
             Thread.yield();
         }
     }
