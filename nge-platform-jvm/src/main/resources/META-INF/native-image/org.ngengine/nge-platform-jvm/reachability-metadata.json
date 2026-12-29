@@ -6057,6 +6057,23 @@
             "type": "org.ngengine.platform.jvm.JVMRTCTransportUnitTest"
         },
         {
+            "type": "org.ngengine.platform.jvm.JVMReachAllLocalTransportHarnessTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "exchangesWebSocketAndStunDataLocally",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.ngengine.platform.jvm.JVMReachAllMain",
             "jniAccessible": true,
             "methods": [
@@ -6826,6 +6843,9 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.STUNChecker"
         },
         {
             "type": "org.ngengine.platform.jvm.STUNCheckerTest",
