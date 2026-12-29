@@ -32,6 +32,10 @@ package org.ngengine.platform.jvm;
 
 import java.io.InputStream;
 import java.math.BigInteger;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -47,11 +51,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.ngengine.platform.AsyncExecutor;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.NGEUtils;
+import org.ngengine.platform.SchnorrSigner;
 import org.ngengine.platform.VStore;
+import org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature;
 import org.ngengine.platform.transport.RTCTransport;
 import org.ngengine.platform.transport.WebsocketTransport;
 
@@ -88,6 +95,7 @@ public final class JVMReachAllMain {
         exerciseClipboardAndBrowser(platform);
         exerciseUtilityClasses(platform);
         exerciseNetworkSecurity(platform);
+        exerciseStunChecker();
     }
 
     private static void exerciseCryptoAndEncoding(JVMAsyncPlatform platform) {
@@ -98,7 +106,9 @@ public final class JVMReachAllMain {
 
         safeRun("sha256-string", () -> platform.sha256("reach-all"));
         safeRun("sha256-bytes", () -> platform.sha256(message));
+        safeRun("sha256-byte-buffer", () -> platform.sha256(ByteBuffer.wrap(message)));
         safeRun("to-json-collection", () -> platform.toJSON(List.of("a", "b", "c")));
+        safeRun("minimal-json-escaping", platform::supportsMinimalJSONEscaping);
         safeRun(
             "to-json-map",
             () -> {
@@ -114,6 +124,40 @@ public final class JVMReachAllMain {
             () -> {
                 String sig = platform.schnorrSign(messageHex, privateKey);
                 return platform.schnorrVerify(messageHex, sig, publicKey);
+            }
+        );
+        safeRun(
+            "prepared-schnorr-signer",
+            () -> {
+                SchnorrSigner signer = platform.createSchnorrSigner(() -> ByteBuffer.wrap(privateKey).asReadOnlyBuffer());
+                String signature = await(signer.sign(messageHex));
+                return platform.schnorrVerify(messageHex, signature, publicKey);
+            }
+        );
+        safeRun(
+            "secp256k1-recoverable-signature",
+            () -> {
+                byte[] hash = platform.sha256(message);
+                byte[] compressed = platform.secp256k1PublicKeyCreate(privateKey, true);
+                byte[] uncompressed = platform.secp256k1PublicKeyCreate(privateKey, false);
+                Secp256k1RecoverableSignature signature = platform.secp256k1SignRecoverable(hash, privateKey);
+                byte[] recoveredCompressed = platform.secp256k1RecoverPublicKey(
+                    hash,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    true
+                );
+                byte[] recoveredUncompressed = platform.secp256k1RecoverPublicKey(
+                    hash,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    false
+                );
+                platform.secp256k1PrivateKeyVerify(privateKey);
+                platform.secp256k1PublicKeyVerify(compressed);
+                platform.secp256k1PublicKeyVerify(uncompressed);
+                return java.util.Arrays.equals(compressed, recoveredCompressed) &&
+                    java.util.Arrays.equals(uncompressed, recoveredUncompressed);
             }
         );
         safeRun(
@@ -137,6 +181,15 @@ public final class JVMReachAllMain {
         );
         safeRun("secp256k1-shared-secret", () -> platform.secp256k1SharedSecret(privateKey, publicKey));
         safeRun("hmac", () -> platform.hmac(platform.randomBytes(32), message, "suffix".getBytes(StandardCharsets.UTF_8)));
+        safeRun(
+            "hmac-byte-buffers",
+            () ->
+                platform.hmac(
+                    ByteBuffer.wrap(platform.randomBytes(32)),
+                    ByteBuffer.wrap(message),
+                    ByteBuffer.wrap("suffix".getBytes(StandardCharsets.UTF_8))
+                )
+        );
         safeRun(
             "hkdf",
             () -> {
@@ -240,6 +293,32 @@ public final class JVMReachAllMain {
             safeRun("executor-run", () -> await(executor.run(() -> "v")));
             safeRun("executor-run-later", () -> await(executor.runLater(() -> "later", 1, TimeUnit.MILLISECONDS)));
             safeRun(
+                "async-task-chaining",
+                () ->
+                    await(
+                        platform
+                            .<Integer>wrapPromise((res, rej) -> res.accept(2))
+                            .then(value -> value + 1)
+                            .compose(value -> platform.<Integer>wrapPromise((res, rej) -> res.accept(value * 2)))
+                    )
+            );
+            safeRun(
+                "async-task-observers",
+                () -> {
+                    AtomicInteger observed = new AtomicInteger();
+                    AsyncTask<String> completed = platform.wrapPromise((res, rej) -> res.accept("observed"));
+                    completed.observeCompletion(value -> observed.incrementAndGet(), error -> observed.decrementAndGet());
+                    AsyncTask<String> failed = platform.wrapPromise((res, rej) -> rej.accept(new IllegalStateException("expected")));
+                    failed.catchException(error -> observed.incrementAndGet());
+                    try {
+                        await(failed);
+                    } catch (Exception expected) {}
+                    AsyncTask<String> cancelled = platform.wrapPromise((res, rej) -> {});
+                    cancelled.cancel();
+                    return observed.get() == 2 && cancelled.isFailed();
+                }
+            );
+            safeRun(
                 "sign-verify-async",
                 () -> {
                     byte[] sk = platform.generatePrivateKey();
@@ -301,6 +380,10 @@ public final class JVMReachAllMain {
                 await(store.exists("b.txt"));
                 await(store.listAll());
                 await(store.delete("b.txt"));
+                VStore dataStore = platform.getDataStore("nge-reachall", "data");
+                await(dataStore.writeFully("c.txt", "data".getBytes(StandardCharsets.UTF_8)));
+                await(dataStore.readFully("c.txt"));
+                await(dataStore.delete("c.txt"));
                 return null;
             }
         );
@@ -368,151 +451,102 @@ public final class JVMReachAllMain {
         safeRun(
             "websocket-transport",
             () -> {
-                WebsocketTransport ws = platform.newTransport();
-                // Basic connected state check
-                ws.isConnected();
-
-                // If we have the JVM implementation, inject a mock java.net.http.WebSocket to exercise send/receive code paths
-                try {
-                    if (ws instanceof JVMWebsocketTransport) {
-                        JVMWebsocketTransport jws = (JVMWebsocketTransport) ws;
-
-                        java.net.http.WebSocket mock = new java.net.http.WebSocket() {
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendText(
-                                CharSequence data,
-                                boolean last
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendBinary(
-                                java.nio.ByteBuffer data,
-                                boolean last
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendPing(
-                                java.nio.ByteBuffer message
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendPong(
-                                java.nio.ByteBuffer message
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendClose(
-                                int statusCode,
-                                String reason
-                            ) {
-                                return java.util.concurrent.CompletableFuture.completedFuture(this);
-                            }
-
-                            @Override
-                            public void request(long n) {}
-
-                            @Override
-                            public String getSubprotocol() {
-                                return null;
-                            }
-
-                            @Override
-                            public boolean isInputClosed() {
-                                return false;
-                            }
-
-                            @Override
-                            public boolean isOutputClosed() {
-                                return false;
-                            }
-
-                            @Override
-                            public void abort() {}
-                        };
-
-                        try {
-                            java.lang.reflect.Field f = JVMWebsocketTransport.class.getDeclaredField("openWebSocket");
-                            f.setAccessible(true);
-                            f.set(jws, mock);
-                        } catch (Throwable ignored) {}
-
-                        // Trigger lifecycle callbacks directly
-                        try {
-                            jws.onOpen(mock);
-                            jws.onText(mock, "reach-all-hello", true);
-                            jws.onBinary(mock, java.nio.ByteBuffer.wrap(new byte[] { 1, 2, 3 }), true);
-
-                            // Also exercise ping/pong hooks
-                            try {
-                                jws.onPing(mock, java.nio.ByteBuffer.wrap(new byte[] { 9 }));
-                            } catch (Throwable ignored) {}
-                            try {
-                                jws.onPong(mock, java.nio.ByteBuffer.wrap(new byte[] { 8 }));
-                            } catch (Throwable ignored) {}
-
-                            // Send small message
-                            await(ws.send("hello"));
-
-                            // Send a large text message to exercise chunking path
-                            StringBuilder big = new StringBuilder();
-                            for (int i = 0; i < 70_000; i++) big.append('x');
-                            await(ws.send(big.toString()));
-
-                            // Send a large binary message to exercise binary chunking and ensureBinaryCapacity
-                            java.nio.ByteBuffer bigBuf = java.nio.ByteBuffer.allocate(70_000);
-                            for (int i = 0; i < 70_000; i++) bigBuf.put((byte) (i & 0xFF));
-                            bigBuf.flip();
-                            await(ws.sendBinary(bigBuf));
-                        } catch (Throwable ignored) {}
-
-                        // Reflectively touch private fields and methods of JVMWebsocketTransport to force metadata
-                        try {
-                            safeRun(
-                                "ws-reflect-fields",
-                                () -> {
-                                    try {
-                                        Class<?> wcls = JVMWebsocketTransport.class;
-                                        java.lang.reflect.Field f1 = wcls.getDeclaredField("messageBuffer");
-                                        f1.setAccessible(true);
-                                        Object mb = f1.get(jws);
-                                        java.lang.reflect.Field f2 = wcls.getDeclaredField("binaryBuffer");
-                                        f2.setAccessible(true);
-                                        Object bb = f2.get(jws);
-                                        java.lang.reflect.Field f3 = wcls.getDeclaredField("openWebSocket");
-                                        f3.setAccessible(true);
-                                        f3.get(jws);
-                                        try {
-                                            java.lang.reflect.Method m = wcls.getDeclaredMethod(
-                                                "ensureBinaryCapacity",
-                                                int.class
-                                            );
-                                            m.setAccessible(true);
-                                            try {
-                                                m.invoke(jws, 1024);
-                                            } catch (Throwable ignored2) {}
-                                        } catch (Throwable ignored2) {}
-                                    } catch (Throwable ignored2) {}
-                                    return null;
-                                }
-                            );
-                        } catch (Throwable ignored) {}
+                RecordingWebSocket mock = new RecordingWebSocket();
+                WebsocketTransport transport = platform.newTransport();
+                JVMWebsocketTransport ws = transport instanceof JVMWebsocketTransport
+                    ? (JVMWebsocketTransport) transport
+                    : null;
+                if (ws == null) return null;
+                List<String> receivedText = new ArrayList<>();
+                List<byte[]> receivedBinary = new ArrayList<>();
+                org.ngengine.platform.transport.WebsocketTransportListener listener =
+                    new org.ngengine.platform.transport.WebsocketTransportListener() {
+                    @Override
+                    public void onConnectionMessage(String message) {
+                        receivedText.add(message);
                     }
-                } catch (Throwable ignored) {}
 
-                // Close gracefully (best-effort)
-                try {
+                    @Override
+                    public void onConnectionBinaryMessage(ByteBuffer message) {
+                        byte[] bytes = new byte[message.remaining()];
+                        message.get(bytes);
+                        receivedBinary.add(bytes);
+                    }
+
+                    @Override public void onConnectionOpen() {}
+                    @Override public void onConnectionClosedByServer(String reason) {}
+                    @Override public void onConnectionClosedByClient(String reason) {}
+                    @Override public void onConnectionError(Throwable error) {}
+                };
+                ws.addListener(listener);
+
+                Class<?> attemptType = null;
+                for (Class<?> nested : JVMWebsocketTransport.class.getDeclaredClasses()) {
+                    if (nested.getSimpleName().equals("ConnectionAttempt")) attemptType = nested;
+                }
+                if (attemptType != null) {
+                    java.lang.reflect.Constructor<?> constructor = attemptType.getDeclaredConstructor(JVMWebsocketTransport.class);
+                    constructor.setAccessible(true);
+                    Object attempt = constructor.newInstance(ws);
+                    java.lang.reflect.Field currentAttempt = JVMWebsocketTransport.class.getDeclaredField("currentAttempt");
+                    currentAttempt.setAccessible(true);
+                    currentAttempt.set(ws, attempt);
+                    java.lang.reflect.Method onOpen = attemptType.getDeclaredMethod("onOpen", java.net.http.WebSocket.class);
+                    onOpen.setAccessible(true);
+                    onOpen.invoke(attempt, mock);
+                    java.lang.reflect.Method onText = attemptType.getDeclaredMethod(
+                        "onText",
+                        java.net.http.WebSocket.class,
+                        CharSequence.class,
+                        boolean.class
+                    );
+                    onText.setAccessible(true);
+                    onText.invoke(attempt, mock, "reach-all-", false);
+                    onText.invoke(attempt, mock, "received", true);
+                    java.lang.reflect.Method onBinary = attemptType.getDeclaredMethod(
+                        "onBinary",
+                        java.net.http.WebSocket.class,
+                        ByteBuffer.class,
+                        boolean.class
+                    );
+                    onBinary.setAccessible(true);
+                    onBinary.invoke(attempt, mock, ByteBuffer.wrap(new byte[] { 1 }), false);
+                    onBinary.invoke(attempt, mock, ByteBuffer.wrap(new byte[] { 2, 3 }), true);
+                    onBinary.invoke(attempt, mock, ByteBuffer.wrap(new byte[10_000]), true);
+                    java.lang.reflect.Method onPing = attemptType.getDeclaredMethod(
+                        "onPing",
+                        java.net.http.WebSocket.class,
+                        ByteBuffer.class
+                    );
+                    onPing.setAccessible(true);
+                    onPing.invoke(attempt, mock, ByteBuffer.wrap(new byte[] { 9 }));
+                    java.lang.reflect.Method onPong = attemptType.getDeclaredMethod(
+                        "onPong",
+                        java.net.http.WebSocket.class,
+                        ByteBuffer.class
+                    );
+                    onPong.setAccessible(true);
+                    onPong.invoke(attempt, mock, ByteBuffer.wrap(new byte[] { 8 }));
+                }
+
+                if (ws.isConnected()) {
+                    ws.setMaxMessageSize(16_384);
+                    await(ws.send("hello"));
+                    StringBuilder big = new StringBuilder();
+                    for (int i = 0; i < 70_000; i++) big.append('x');
+                    await(ws.send(big.toString()));
+                    ByteBuffer bigBuffer = ByteBuffer.allocate(70_000);
+                    for (int i = 0; i < 70_000; i++) bigBuffer.put((byte) (i & 0xff));
+                    bigBuffer.flip();
+                    await(ws.sendBinary(bigBuffer));
+                    ws.removeListener(listener);
                     await(ws.close("reach-all-close"));
-                } catch (Throwable ignored) {}
-
-                return null;
+                }
+                return receivedText.contains("reach-all-received") &&
+                    receivedBinary.size() == 2 &&
+                    mock.requested.get() > 0 &&
+                    !mock.textFrames.isEmpty() &&
+                    !mock.binaryFrames.isEmpty();
             }
         );
 
@@ -723,7 +757,7 @@ public final class JVMReachAllMain {
                 final java.net.ServerSocket server = new java.net.ServerSocket(0);
                 Thread t = new Thread(() -> {
                     try {
-                        for (int i = 0; i < 2; i++) {
+                        for (int i = 0; i < 3; i++) {
                             java.net.Socket s = server.accept();
                             try {
                                 java.io.BufferedReader r = new java.io.BufferedReader(
@@ -761,6 +795,17 @@ public final class JVMReachAllMain {
                     )
                         .body()
                         .close();
+                } catch (Throwable ignored) {}
+                try {
+                        await(
+                            platform.httpRequest(
+                                "POST",
+                                "http://127.0.0.1:" + port + "/buffer",
+                                ByteBuffer.wrap("request".getBytes(StandardCharsets.UTF_8)),
+                                Duration.ofSeconds(5),
+                                Map.of("X-Reach-All", "yes")
+                            )
+                        );
                 } catch (Throwable ignored) {}
                 return null;
             }
@@ -1081,6 +1126,12 @@ public final class JVMReachAllMain {
                         java.net.URI u = new java.net.URI("http://127.0.0.1/");
                         JVMNetworkSecurity.safeRedirectUri(u, "/redirect");
                     } catch (Throwable ignored) {}
+                    try {
+                        JVMNetworkSecurity.safeHttpUri("https://127.0.0.1:443/");
+                    } catch (Throwable ignored) {}
+                    try {
+                        JVMNetworkSecurity.safeWebSocketUri("wss://127.0.0.1:443/");
+                    } catch (Throwable ignored) {}
 
                     // Address classification helpers
                     try {
@@ -1108,6 +1159,78 @@ public final class JVMReachAllMain {
                 return null;
             }
         );
+    }
+
+    private static void exerciseStunChecker() {
+        safeRun(
+            "stun-checker-local",
+            () -> {
+                try (DatagramSocket server = new DatagramSocket(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0))) {
+                    server.setSoTimeout(2_000);
+                    Thread responder = new Thread(() -> {
+                        try {
+                            DatagramPacket requestPacket = new DatagramPacket(new byte[64], 64);
+                            server.receive(requestPacket);
+                            byte[] request = java.util.Arrays.copyOf(requestPacket.getData(), requestPacket.getLength());
+                            byte[] response = java.util.Arrays.copyOf(request, 32);
+                            ByteBuffer message = ByteBuffer.wrap(response);
+                            message.putShort(0, (short) 0x0101).putShort(2, (short) 12);
+                            message.putShort(20, (short) 0x0020).putShort(22, (short) 8);
+                            response[25] = 1;
+                            message.putShort(26, (short) (12345 ^ 0x2112));
+                            message.putInt(28, 0x7f000001 ^ 0x2112a442);
+                            server.send(new DatagramPacket(response, response.length, requestPacket.getSocketAddress()));
+                        } catch (Exception ignored) {}
+                    }, "nge-reachall-stun-responder");
+                    responder.setDaemon(true);
+                    responder.start();
+                    boolean available = STUNChecker.check("127.0.0.1:" + server.getLocalPort());
+                    responder.join(2_000);
+                    return available;
+                }
+            }
+        );
+    }
+
+    private static final class RecordingWebSocket implements java.net.http.WebSocket {
+        private final AtomicInteger requested = new AtomicInteger();
+        private final List<String> textFrames = new ArrayList<>();
+        private final List<byte[]> binaryFrames = new ArrayList<>();
+
+        @Override
+        public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendText(CharSequence data, boolean last) {
+            textFrames.add(data.toString());
+            return java.util.concurrent.CompletableFuture.completedFuture(this);
+        }
+
+        @Override
+        public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendBinary(ByteBuffer data, boolean last) {
+            byte[] bytes = new byte[data.remaining()];
+            data.get(bytes);
+            binaryFrames.add(bytes);
+            return java.util.concurrent.CompletableFuture.completedFuture(this);
+        }
+
+        @Override
+        public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendPing(ByteBuffer message) {
+            return java.util.concurrent.CompletableFuture.completedFuture(this);
+        }
+
+        @Override
+        public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendPong(ByteBuffer message) {
+            return java.util.concurrent.CompletableFuture.completedFuture(this);
+        }
+
+        @Override
+        public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> sendClose(int statusCode, String reason) {
+            return java.util.concurrent.CompletableFuture.completedFuture(this);
+        }
+
+        @Override public void request(long n) { requested.addAndGet((int) n); }
+        @Override public String getSubprotocol() { return ""; }
+        @Override public boolean isInputClosed() { return false; }
+        @Override public boolean isOutputClosed() { return false; }
+        @Override public void abort() {}
     }
 
     private static void touchClassReflection(Class<?> clazz) {
