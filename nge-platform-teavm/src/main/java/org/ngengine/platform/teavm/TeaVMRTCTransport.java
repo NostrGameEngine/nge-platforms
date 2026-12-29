@@ -133,7 +133,7 @@ public class TeaVMRTCTransport implements RTCTransport {
 
         this.asyncExecutor.runLater(
                 () -> {
-                    if (connected) {
+                    if (peerConnection != startedConnection || connected) {
                         return null;
                     }
                     logger.finer("RTC Connection attempt timed out, closing connection");
@@ -144,7 +144,9 @@ public class TeaVMRTCTransport implements RTCTransport {
                             logger.log(Level.WARNING, "Error sending timeout notification", e);
                         }
                     }
-                    close();
+                    if (peerConnection == startedConnection) {
+                        close();
+                    }
                     return null;
                 },
                 Objects.requireNonNull(this.p2pAttemptTimeout).toMillis(),
@@ -167,10 +169,20 @@ public class TeaVMRTCTransport implements RTCTransport {
                         String state = TeaVMBinds.rtcPeerEventState(connection);
                         logger.finer("ICE connection state changed: " + state);
                         if ("failed".equals(state)) {
-                            close();
+                            // Disposing the event queue also discards the connection-state event.
+                            // Notify the owner first so it can switch to its relay transport.
+                            notifyConnectionState(state);
+                            if (peerConnection == connection) {
+                                close();
+                            }
                         }
                     } else if (eventType == 3) {
-                        notifyConnectionState(TeaVMBinds.rtcPeerEventState(connection));
+                        String state = TeaVMBinds.rtcPeerEventState(connection);
+                        notifyConnectionState(state);
+                        if (peerConnection == connection
+                                && ("failed".equals(state) || "closed".equals(state))) {
+                            close();
+                        }
                     } else if (eventType == 4) {
                         org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel = TeaVMBinds.rtcPeerEventChannel(
                             connection
