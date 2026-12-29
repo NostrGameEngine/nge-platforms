@@ -6192,6 +6192,31 @@
                     "name": "binaryBuffer"
                 },
                 {
+                    "name": "currentAttempt"
+                },
+                {
+                    "name": "messageBuffer"
+                },
+                {
+                    "name": "openWebSocket"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "ensureBinaryCapacity",
+                    "parameterTypes": [
+                        "int"
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketTransport",
+            "fields": [
+                {
+                    "name": "binaryBuffer"
+                },
+                {
                     "name": "messageBuffer"
                 },
                 {
@@ -6228,6 +6253,17 @@
         },
         {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport"
+        },
+        {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketTransport$ConnectionAttempt",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.ngengine.platform.jvm.JVMWebsocketTransport"
+                    ]
+                }
+            ]
         },
         {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport$ConnectionAttempt"
@@ -6739,6 +6775,75 @@
                     "parameterTypes": [
                         
                     ]
+                },
+                {
+                    "name": "toJacobian",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.Point",
+            "methods": [
+                {
+                    "name": "add",
+                    "parameterTypes": [
+                        "org.ngengine.platform.jvm.Point",
+                        "org.ngengine.platform.jvm.Point"
+                    ]
+                },
+                {
+                    "name": "bytesFromPoint",
+                    "parameterTypes": [
+                        "org.ngengine.platform.jvm.Point"
+                    ]
+                },
+                {
+                    "name": "getG",
+                    "parameterTypes": [
+                        
+                    ]
+                }
+            ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.Point$JacobianPoint",
+            "methods": [
+                {
+                    "name": "add",
+                    "parameterTypes": [
+                        "org.ngengine.platform.jvm.Point$JacobianPoint",
+                        "org.ngengine.platform.jvm.Point$JacobianPoint"
+                    ]
+                },
+                {
+                    "name": "doublePoint",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "doubleScalarWNAF",
+                    "parameterTypes": [
+                        "org.ngengine.platform.jvm.Point$JacobianPoint",
+                        "java.math.BigInteger",
+                        "org.ngengine.platform.jvm.Point$JacobianPoint",
+                        "java.math.BigInteger"
+                    ]
+                },
+                {
+                    "name": "negate",
+                    "parameterTypes": [
+                        
+                    ]
+                },
+                {
+                    "name": "toAffine",
+                    "parameterTypes": [
+                        
+                    ]
                 }
             ]
         },
@@ -6826,6 +6931,9 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.STUNChecker"
         },
         {
             "type": "org.ngengine.platform.jvm.STUNCheckerTest",
