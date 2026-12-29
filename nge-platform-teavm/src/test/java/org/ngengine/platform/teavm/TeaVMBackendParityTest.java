@@ -40,8 +40,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.SafeFlag;
 import org.ngengine.platform.teavm.webrtc.RTCPeerConnection;
 import org.teavm.classlib.PlatformDetector;
@@ -66,6 +70,59 @@ public class TeaVMBackendParityTest {
 
     private static TeaVMPlatform installedPlatform;
     private static org.ngengine.platform.MemoryLimits testLimits;
+
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js",
+            as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void directObserversSeeEarlyAndLateCompletionAndCancellationExactlyOnce() {
+        TeaVMPlatform platform = installedPlatform();
+        AtomicReference<Consumer<Integer>> finish = new AtomicReference<>();
+        AsyncTask<Integer> task = platform.wrapPromise(
+                (Consumer<Integer> resolve, Consumer<Throwable> reject) -> finish.set(resolve));
+        StringBuilder seen = new StringBuilder();
+        Consumer<Integer> success = (Integer value) -> seen.append(value);
+        Consumer<Throwable> failure = (Throwable error) ->
+                seen.append(error instanceof CancellationException ? 'C' : 'F');
+        task.observeCompletion(success, failure);
+        finish.get().accept(7);
+        task.cancel();
+        task.observeCompletion(success, failure);
+        assertEquals("77", seen.toString());
+
+        AsyncTask<Integer> cancelled = platform.wrapPromise(
+                (Consumer<Integer> resolve, Consumer<Throwable> reject) -> finish.set(resolve));
+        cancelled.observeCompletion(success, failure);
+        cancelled.cancel();
+        finish.get().accept(8);
+        cancelled.observeCompletion(success, failure);
+        AsyncTask<Integer> failed = platform.wrapPromise((Consumer<Integer> resolve,
+                Consumer<Throwable> reject) -> reject.accept(new IllegalStateException("test failure")));
+        failed.observeCompletion(success, failure);
+        assertEquals("77CCF", seen.toString());
+    }
+
+    @Test
+    @ServeJS(from = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js",
+            as = "org/ngengine/platform/teavm/TeaVMBinds.bundle.js")
+    public void directObserversSurviveThrowingFailureHandlerOnSharedTask() {
+        AtomicReference<Consumer<Throwable>> fail = new AtomicReference<>();
+        AsyncTask<Integer> connection = installedPlatform().wrapPromise(
+                (Consumer<Integer> resolve, Consumer<Throwable> reject) -> fail.set(reject));
+        StringBuilder events = new StringBuilder();
+        Consumer<Throwable> throwing = (Throwable error) -> {
+            events.append('A');
+            throw new IllegalStateException("Listener failed", error);
+        };
+        connection.catchException(throwing);
+        connection.then((Integer value) -> value).catchException(
+                (Throwable error) -> events.append(error.getMessage()));
+        connection.catchException((Throwable error) -> events.append('B'));
+        fail.get().accept(new IllegalStateException("closed"));
+        connection.catchException(throwing);
+        connection.observeCompletion((Integer value) -> events.append('X'),
+                (Throwable error) -> events.append('C'));
+        assertEquals("AclosedBAC", events.toString());
+    }
 
     private static TeaVMPlatform installedPlatform() {
         if (installedPlatform == null) {

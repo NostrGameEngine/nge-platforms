@@ -47,12 +47,15 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import org.ngengine.platform.AsyncExecutor;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEAllocator;
@@ -552,6 +555,8 @@ public class TeaVMPlatform extends NGEPlatform {
                 for (Consumer<T> callback : thenCallbacks) {
                     callback.accept(value);
                 }
+                thenCallbacks.clear();
+                catchCallbacks.clear();
                 TeaVMBinds.resolvePromise(this.promiseHandle);
             }
         }
@@ -564,6 +569,8 @@ public class TeaVMPlatform extends NGEPlatform {
                 for (Consumer<Throwable> callback : catchCallbacks) {
                     callback.accept(error);
                 }
+                thenCallbacks.clear();
+                catchCallbacks.clear();
                 TeaVMBinds.rejectPromise(this.promiseHandle);
             }
         }
@@ -666,7 +673,10 @@ public class TeaVMPlatform extends NGEPlatform {
 
             @Override
             public AsyncTask<T> catchException(Consumer<Throwable> func2) {
-                promise.catchError(func2);
+                Objects.requireNonNull(func2, "Failure observer required");
+                // Like the JVM backend this observes the original task. A failing listener
+                // must not prevent other dependants from seeing the rejection and retrying.
+                promise.catchError((Throwable error) -> notifyObserver(func2, error));
                 return this;
             }
 
@@ -700,7 +710,29 @@ public class TeaVMPlatform extends NGEPlatform {
             }
 
             @Override
-            public void cancel() {}
+            public void observeCompletion(Consumer<T> success, Consumer<Throwable> failure) {
+                Objects.requireNonNull(success, "Success observer required");
+                Objects.requireNonNull(failure, "Failure observer required");
+                // A close notification must survive shutdown of the task's executor.
+                promise.then((T value) -> notifyObserver(success, value));
+                promise.catchError((Throwable error) -> notifyObserver(failure, error));
+            }
+
+            private <V> void notifyObserver(Consumer<V> observer, V value) {
+                try {
+                    observer.accept(value);
+                } catch (Throwable error) {
+                    Logger.getLogger(TeaVMPlatform.class.getName()).log(
+                            Level.WARNING, "Completion observer failed", error);
+                }
+            }
+
+            @Override
+            public void cancel() {
+                if (!promise.completed) {
+                    promise.reject(new CancellationException("Task cancelled"));
+                }
+            }
         };
     }
 
