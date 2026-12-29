@@ -34,6 +34,7 @@ import static org.ngengine.platform.NGEUtils.dbg;
 
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -64,7 +65,8 @@ public class TeaVMRTCTransport implements RTCTransport {
     private final List<RTCTransportListener> listeners = new CopyOnWriteArrayList<>();
     private final List<RTCTransportIceCandidate> trackedRemoteCandidates = new CopyOnWriteArrayList<>();
     private final List<RTCTransportIceCandidate> pendingRemoteCandidates = new CopyOnWriteArrayList<>();
-    private final Map<String, List<Consumer<RTCDataChannel>>> pendingIncomingChannelResolvers = new ConcurrentHashMap<>();
+    private final Map<String, List<ReadyTaskSettlement<RTCDataChannel>>> pendingIncomingChannels =
+            new ConcurrentHashMap<>();
     private final Map<org.ngengine.platform.teavm.webrtc.RTCDataChannel, RTCDataChannel> channelWrappers =
         new ConcurrentHashMap<>();
     private final Map<org.ngengine.platform.teavm.webrtc.RTCDataChannel, AsyncTask<RTCDataChannel>> channelReadyTasks =
@@ -76,7 +78,7 @@ public class TeaVMRTCTransport implements RTCTransport {
     private volatile boolean isInitiator;
     private volatile boolean connected;
     private volatile boolean remoteDescriptionSet;
-    private RTCPeerConnection peerConnection;
+    private volatile RTCPeerConnection peerConnection;
     private AsyncExecutor asyncExecutor;
     private Duration p2pAttemptTimeout;
 
@@ -112,6 +114,7 @@ public class TeaVMRTCTransport implements RTCTransport {
         this.connId = connId;
         this.asyncExecutor = executor;
         this.connected = false;
+        this.isInitiator = false;
         this.remoteDescriptionSet = false;
         this.trackedRemoteCandidates.clear();
         this.pendingRemoteCandidates.clear();
@@ -187,12 +190,10 @@ public class TeaVMRTCTransport implements RTCTransport {
                         org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel = TeaVMBinds.rtcPeerEventChannel(
                             connection
                         );
-                        configureChannel(nativeChannel)
-                            .catchException(error -> logger.log(Level.WARNING, "Error configuring channel", error))
-                            .then(channel -> {
-                                resolvePendingIncomingChannel(channel);
-                                return null;
-                            });
+                        String label = nativeChannel.getLabel();
+                        configureChannel(nativeChannel).observeCompletion(
+                                (RTCDataChannel channel) -> settleIncoming(connection, label, channel, null),
+                                (Throwable error) -> settleIncoming(connection, label, null, error));
                     }
                 } finally {
                     TeaVMBinds.rtcPeerConsumeEvent(connection);
@@ -342,53 +343,36 @@ public class TeaVMRTCTransport implements RTCTransport {
         return (name == null || name.isEmpty()) ? defaultChannelLabel() : name;
     }
 
-    private void resolvePendingIncomingChannel(RTCDataChannel channel) {
-        List<Consumer<RTCDataChannel>> waiters = pendingIncomingChannelResolvers.remove(channel.getName());
+    private void settleIncoming(RTCPeerConnection connection, String label, RTCDataChannel channel,
+            Throwable error) {
+        if (connection != peerConnection) {
+            return;
+        }
+        List<ReadyTaskSettlement<RTCDataChannel>> waiters = pendingIncomingChannels.remove(label);
         if (waiters == null) {
             return;
         }
-        for (Consumer<RTCDataChannel> waiter : waiters) {
+        for (ReadyTaskSettlement<RTCDataChannel> waiter : waiters) {
             try {
-                waiter.accept(channel);
+                if (error != null) {
+                    waiter.reject(error);
+                } else if (connection != peerConnection) {
+                    waiter.reject(new IllegalStateException("Transport closed"));
+                } else {
+                    waiter.resolve(channel);
+                }
             } catch (Throwable t) {
                 logger.log(Level.WARNING, "Error resolving pending incoming channel waiter", t);
             }
         }
     }
 
-    private AsyncTask<RTCDataChannel> awaitIncomingChannel(String label) {
-        RTCDataChannel existing = getDataChannel(label);
-        if (existing != null) {
-            return existing.ready();
+    // Every await can yield to close() and even a subsequent start() on the same transport.
+    RTCPeerConnection requireActive(RTCPeerConnection connection) {
+        if (connection == null || connection != peerConnection) {
+            throw new IllegalStateException("Transport closed");
         }
-        NGEPlatform platform = NGEUtils.getPlatform();
-        return platform.promisify(
-            (res, rej) -> {
-                RTCDataChannel current = getDataChannel(label);
-                if (current != null) {
-                    current
-                        .ready()
-                        .catchException(rej::accept)
-                        .then(channel -> {
-                            res.accept(channel);
-                            return null;
-                        });
-                    return;
-                }
-                pendingIncomingChannelResolvers
-                    .computeIfAbsent(label, _k -> new CopyOnWriteArrayList<>())
-                    .add(channel -> {
-                        channel
-                            .ready()
-                            .catchException(rej::accept)
-                            .then(ready -> {
-                                res.accept(ready);
-                                return null;
-                            });
-                    });
-            },
-            this.asyncExecutor
-        );
+        return connection;
     }
 
     private AsyncTask<RTCDataChannel> awaitChannelReady(org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel) {
@@ -565,13 +549,17 @@ public class TeaVMRTCTransport implements RTCTransport {
 
     @Override
     public AsyncTask<String> listen() {
+        RTCPeerConnection connection = peerConnection;
+        if (connection == null) {
+            return AsyncTask.failed(new IllegalStateException("Transport closed"));
+        }
         this.isInitiator = true;
         NGEPlatform platform = NGEUtils.getPlatform();
         return platform.promisify(
             (res, rej) -> {
                 try {
                     org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel = TeaVMBinds.rtcCreateDataChannel(
-                        this.peerConnection,
+                        requireActive(connection),
                         defaultChannelLabel(),
                         null,
                         true,
@@ -582,8 +570,10 @@ public class TeaVMRTCTransport implements RTCTransport {
                     configureChannel(nativeChannel)
                         .catchException(e -> logger.log(Level.WARNING, "Error configuring channel", e));
 
-                    RTCSessionDescription offer = TeaVMBindsAsync.rtcCreateOffer(this.peerConnection);
-                    TeaVMBindsAsync.rtcSetLocalDescription(this.peerConnection, offer.getSdp(), "offer");
+                    RTCSessionDescription offer = TeaVMBindsAsync.rtcCreateOffer(requireActive(connection));
+                    TeaVMBindsAsync.rtcSetLocalDescription(
+                            requireActive(connection), offer.getSdp(), "offer");
+                    requireActive(connection);
                     logger.fine("Default channel created, offer ready");
                     res.accept(offer.getSdp());
                 } catch (Throwable e) {
@@ -603,6 +593,10 @@ public class TeaVMRTCTransport implements RTCTransport {
         int maxRetransmits,
         Duration maxPacketLifeTime
     ) {
+        RTCPeerConnection connection = peerConnection;
+        if (connection == null) {
+            return AsyncTask.failed(new IllegalStateException("Transport closed"));
+        }
         NGEPlatform platform = NGEUtils.getPlatform();
         String label = resolveChannelLabel(name);
         RTCDataChannel existing = getDataChannel(label);
@@ -613,7 +607,12 @@ public class TeaVMRTCTransport implements RTCTransport {
 
         if (!this.isInitiator) {
             logger.fine("Non-initiator createDataChannel is awaiting incoming channel: " + label);
-            return awaitIncomingChannel(label);
+            // Register immediately, before the next browser event can open or close the channel.
+            return platform.wrapPromise((Consumer<RTCDataChannel> resolve, Consumer<Throwable> reject) -> {
+                requireActive(connection);
+                pendingIncomingChannels.computeIfAbsent(label, (String key) -> new CopyOnWriteArrayList<>())
+                        .add(new ReadyTaskSettlement<>(resolve, reject));
+            });
         }
 
         return platform.promisify(
@@ -621,7 +620,7 @@ public class TeaVMRTCTransport implements RTCTransport {
                 try {
                     int maxPacketLifeTimeMs = maxPacketLifeTime == null ? -1 : (int) maxPacketLifeTime.toMillis();
                     org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel = TeaVMBinds.rtcCreateDataChannel(
-                        this.peerConnection,
+                        requireActive(connection),
                         label,
                         protocol,
                         ordered,
@@ -645,6 +644,10 @@ public class TeaVMRTCTransport implements RTCTransport {
 
     @Override
     public AsyncTask<String> connect(String offerOrAnswer) {
+        RTCPeerConnection connection = peerConnection;
+        if (connection == null) {
+            return AsyncTask.failed(new IllegalStateException("Transport closed"));
+        }
         NGEPlatform platform = NGEUtils.getPlatform();
 
         if (this.isInitiator) {
@@ -652,8 +655,11 @@ public class TeaVMRTCTransport implements RTCTransport {
             return platform.promisify(
                 (res, rej) -> {
                     try {
-                        TeaVMBindsAsync.rtcSetRemoteDescription(this.peerConnection, offerOrAnswer, "answer");
+                        TeaVMBindsAsync.rtcSetRemoteDescription(
+                                requireActive(connection), offerOrAnswer, "answer");
+                        requireActive(connection);
                         markRemoteDescriptionSet();
+                        requireActive(connection);
                         res.accept(null);
                     } catch (Throwable e) {
                         rej.accept(e);
@@ -667,10 +673,14 @@ public class TeaVMRTCTransport implements RTCTransport {
         return platform.promisify(
             (res, rej) -> {
                 try {
-                    TeaVMBindsAsync.rtcSetRemoteDescription(this.peerConnection, offerOrAnswer, "offer");
+                    TeaVMBindsAsync.rtcSetRemoteDescription(
+                            requireActive(connection), offerOrAnswer, "offer");
+                    requireActive(connection);
                     markRemoteDescriptionSet();
-                    RTCSessionDescription answer = TeaVMBindsAsync.rtcCreateAnswer(this.peerConnection);
-                    TeaVMBindsAsync.rtcSetLocalDescription(this.peerConnection, answer.getSdp(), "answer");
+                    RTCSessionDescription answer = TeaVMBindsAsync.rtcCreateAnswer(requireActive(connection));
+                    TeaVMBindsAsync.rtcSetLocalDescription(
+                            requireActive(connection), answer.getSdp(), "answer");
+                    requireActive(connection);
                     logger.fine("Answer ready");
                     res.accept(answer.getSdp());
                 } catch (Throwable e) {
@@ -683,7 +693,11 @@ public class TeaVMRTCTransport implements RTCTransport {
 
     @Override
     public void addRemoteIceCandidates(Collection<RTCTransportIceCandidate> candidates) {
+        RTCPeerConnection connection = peerConnection;
         for (RTCTransportIceCandidate candidate : candidates) {
+            if (connection != peerConnection) {
+                return;
+            }
             if (trackedRemoteCandidates.contains(candidate) || pendingRemoteCandidates.contains(candidate)) {
                 continue;
             }
@@ -697,23 +711,30 @@ public class TeaVMRTCTransport implements RTCTransport {
     }
 
     void markRemoteDescriptionSet() {
+        RTCPeerConnection connection = peerConnection;
         remoteDescriptionSet = true;
-        List<RTCTransportIceCandidate> queued = new CopyOnWriteArrayList<>(pendingRemoteCandidates);
+        List<RTCTransportIceCandidate> queued = new ArrayList<>(pendingRemoteCandidates);
         pendingRemoteCandidates.clear();
         for (RTCTransportIceCandidate candidate : queued) {
+            if (connection != peerConnection) {
+                return;
+            }
             applyRemoteIceCandidate(candidate);
         }
     }
 
     void applyRemoteIceCandidate(RTCTransportIceCandidate candidate) {
-        if (trackedRemoteCandidates.contains(candidate)) {
+        RTCPeerConnection connection = peerConnection;
+        if (connection == null || trackedRemoteCandidates.contains(candidate)) {
             return;
         }
         logger.fine("Adding remote candidate: " + candidate);
         try {
             RTCIceCandidate iceCandidate = TeaVMBinds.rtcCreateIceCandidate(candidate.getCandidate(), candidate.getSdpMid());
-            TeaVMBindsAsync.rtcAddIceCandidate(this.peerConnection, iceCandidate);
-            trackedRemoteCandidates.add(candidate);
+            TeaVMBindsAsync.rtcAddIceCandidate(connection, iceCandidate);
+            if (connection == peerConnection) {
+                trackedRemoteCandidates.add(candidate);
+            }
         } catch (Throwable e) {
             logger.log(Level.WARNING, "Error adding ICE candidate", e);
         }
@@ -757,7 +778,13 @@ public class TeaVMRTCTransport implements RTCTransport {
 
     @Override
     public void close() {
+        RTCPeerConnection connection = this.peerConnection;
+        this.peerConnection = null;
+        this.connected = false;
         Exception transportClosed = new Exception("Transport closed");
+        for (String label : new ArrayList<>(pendingIncomingChannels.keySet())) {
+            settleIncoming(null, label, null, transportClosed);
+        }
         for (Consumer<Exception> rejector : new CopyOnWriteArrayList<>(pendingReadyRejectors.values())) {
             try {
                 rejector.accept(transportClosed);
@@ -767,7 +794,10 @@ public class TeaVMRTCTransport implements RTCTransport {
         }
         pendingReadyRejectors.clear();
 
-        for (org.ngengine.platform.teavm.webrtc.RTCDataChannel channel : channelWrappers.keySet()) {
+        // Disposing the event queue can resume a channel pump inline and remove its wrapper.
+        // Older Wasm runtimes have fail-fast ConcurrentHashMap iterators.
+        for (org.ngengine.platform.teavm.webrtc.RTCDataChannel channel
+                : new ArrayList<>(channelWrappers.keySet())) {
             try {
                 TeaVMBinds.eventQueueDispose(channel);
                 channel.close();
@@ -781,14 +811,11 @@ public class TeaVMRTCTransport implements RTCTransport {
         trackedRemoteCandidates.clear();
         remoteDescriptionSet = false;
 
-        if (this.peerConnection != null) {
-            RTCPeerConnection connection = this.peerConnection;
-            this.peerConnection = null;
+        if (connection != null) {
             TeaVMBinds.eventQueueDispose(connection);
             connection.close();
         }
 
-        this.connected = false;
         if (this.asyncExecutor != null) {
             this.asyncExecutor.close();
         }

@@ -33,6 +33,9 @@ package org.ngengine.platform.teavm;
 import static org.junit.Assert.*;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -44,6 +47,7 @@ import java.util.function.Consumer;
 import org.junit.Test;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.ThrowableFunction;
+import org.ngengine.platform.teavm.webrtc.RTCPeerConnection;
 import org.ngengine.platform.transport.RTCDataChannel;
 import org.ngengine.platform.transport.RTCTransport;
 import org.ngengine.platform.transport.RTCTransportIceCandidate;
@@ -85,6 +89,52 @@ public class TeaVMRTCTransportUnitTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void closeRejectsAllIncomingChannelWaitersExactlyOnce() throws Exception {
+        TeaVMRTCTransport transport = new TeaVMRTCTransport();
+        Map<String, List<TeaVMRTCTransport.ReadyTaskSettlement<RTCDataChannel>>> pending =
+                (Map<String, List<TeaVMRTCTransport.ReadyTaskSettlement<RTCDataChannel>>>)
+                        getField(transport, "pendingIncomingChannels");
+        List<Throwable> errors = new ArrayList<>();
+        for (String label : List.of("movement", "movement", "actions")) {
+            pending.computeIfAbsent(label, (String key) -> new ArrayList<>()).add(
+                    new TeaVMRTCTransport.ReadyTaskSettlement<>(
+                            (RTCDataChannel channel) -> fail("Unexpected channel"), errors::add));
+        }
+
+        transport.close();
+        transport.close();
+
+        assertTrue(pending.isEmpty());
+        assertEquals(3, errors.size());
+        for (Throwable error : errors) {
+            assertEquals("Transport closed", error.getMessage());
+        }
+    }
+
+    @Test
+    public void queuedOperationsCannotUseClosedOrReplacementPeer() throws Exception {
+        TeaVMRTCTransport transport = new TeaVMRTCTransport();
+        ClassLoader loader = RTCPeerConnection.class.getClassLoader();
+        Class<?>[] interfaces = {RTCPeerConnection.class};
+        InvocationHandler unexpectedCall = (Object proxy, Method method, Object[] args) -> {
+            throw new AssertionError(method);
+        };
+        RTCPeerConnection first = (RTCPeerConnection) Proxy.newProxyInstance(
+                loader, interfaces, unexpectedCall);
+        RTCPeerConnection second = (RTCPeerConnection) Proxy.newProxyInstance(
+                loader, interfaces, unexpectedCall);
+        setField(transport, "peerConnection", first);
+        assertSame(first, transport.requireActive(first));
+        setField(transport, "peerConnection", null);
+        assertThrows(IllegalStateException.class, () -> transport.requireActive(first));
+        assertThrows(IllegalStateException.class, () -> transport.requireActive(null));
+        setField(transport, "peerConnection", second);
+        assertThrows(IllegalStateException.class, () -> transport.requireActive(first));
+        assertSame(second, transport.requireActive(second));
+    }
+
+    @Test
     public void readyTaskSettlementResolvesOnlyOnce() {
         AtomicReference<String> resolved = new AtomicReference<>();
         AtomicReference<Throwable> rejected = new AtomicReference<>();
@@ -117,6 +167,38 @@ public class TeaVMRTCTransportUnitTest {
 
         assertNull(resolved.get());
         assertSame(channelClosed, rejected.get());
+    }
+
+    @Test
+    public void iceBatchStopsIfConnectionChangesWhileApplyingCandidate() throws Exception {
+        List<RTCTransportIceCandidate> applied = new ArrayList<>();
+        TeaVMRTCTransport transport = new TeaVMRTCTransport() {
+            @Override
+            void applyRemoteIceCandidate(RTCTransportIceCandidate candidate) {
+                applied.add(candidate);
+                try {
+                    setField(this, "peerConnection", null);
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                }
+            }
+        };
+        RTCPeerConnection peer = (RTCPeerConnection) Proxy.newProxyInstance(
+                RTCPeerConnection.class.getClassLoader(), new Class<?>[] {RTCPeerConnection.class},
+                (Object proxy, Method method, Object[] args) -> {
+                    throw new AssertionError(method);
+                });
+        List<RTCTransportIceCandidate> batch = List.of(
+                new RTCTransportIceCandidate("candidate:first", "0"),
+                new RTCTransportIceCandidate("candidate:second", "0"));
+        setField(transport, "peerConnection", peer);
+        transport.addRemoteIceCandidates(batch);
+        transport.markRemoteDescriptionSet();
+        assertEquals(List.of(batch.get(0)), applied);
+        applied.clear();
+        setField(transport, "peerConnection", peer);
+        transport.addRemoteIceCandidates(batch);
+        assertEquals(List.of(batch.get(0)), applied);
     }
 
     @Test
@@ -173,8 +255,8 @@ public class TeaVMRTCTransportUnitTest {
         return f.get(target);
     }
 
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Field f = target.getClass().getDeclaredField(name);
+    private static void setField(TeaVMRTCTransport target, String name, Object value) throws Exception {
+        Field f = TeaVMRTCTransport.class.getDeclaredField(name);
         f.setAccessible(true);
         f.set(target, value);
     }
