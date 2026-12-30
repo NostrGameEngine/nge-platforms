@@ -160,6 +160,7 @@ tasks.register('generateNativeImageMetadata', JavaExec) {
     description = 'Runs a JVM entrypoint with GraalVM tracing agent enabled and writes metadata to build/native/metadata-agent.'
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
+    systemProperty 'nge-platforms.allowLoopbackInURIs', 'true'
     javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(25)
         vendor = JvmVendorSpec.GRAAL_VM

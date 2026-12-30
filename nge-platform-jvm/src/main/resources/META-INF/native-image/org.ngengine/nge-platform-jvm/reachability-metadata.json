@@ -6186,6 +6186,23 @@
             ]
         },
         {
+            "type": "org.ngengine.platform.jvm.JVMWebsocketLocalHarnessTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+
+                    ]
+                },
+                {
+                    "name": "exchangesTextAndBinaryMessagesWithLocalPeer",
+                    "parameterTypes": [
+
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.ngengine.platform.jvm.JVMWebsocketTransport",
             "fields": [
                 {
@@ -6826,6 +6843,9 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.STUNChecker"
         },
         {
             "type": "org.ngengine.platform.jvm.STUNCheckerTest",
