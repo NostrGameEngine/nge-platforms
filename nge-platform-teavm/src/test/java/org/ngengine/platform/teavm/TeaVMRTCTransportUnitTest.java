@@ -135,6 +135,42 @@ public class TeaVMRTCTransportUnitTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void queuedSendCannotWriteAfterCloseOrReplacement() throws Exception {
+        TeaVMRTCTransport transport = new TeaVMRTCTransport();
+        ClassLoader loader = RTCPeerConnection.class.getClassLoader();
+        RTCPeerConnection owner = (RTCPeerConnection) Proxy.newProxyInstance(
+            loader, new Class<?>[] { RTCPeerConnection.class }, (proxy, method, args) -> {
+                throw new AssertionError(method);
+            });
+        setField(transport, "peerConnection", owner);
+        AtomicReference<String> state = new AtomicReference<>("closing");
+        Class<org.ngengine.platform.teavm.webrtc.RTCDataChannel> type =
+            org.ngengine.platform.teavm.webrtc.RTCDataChannel.class;
+        org.ngengine.platform.teavm.webrtc.RTCDataChannel channel = type.cast(Proxy.newProxyInstance(
+            loader, new Class<?>[] { type }, (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "getReadyState": return state.get();
+                    case "hashCode": return System.identityHashCode(proxy);
+                    case "equals": return proxy == args[0];
+                    default: throw new AssertionError(method);
+                }
+            }));
+        RecordingChannel wrapper = new RecordingChannel("movement");
+        Map<Object, RTCDataChannel> wrappers = (Map<Object, RTCDataChannel>) getField(transport, "channelWrappers");
+        wrappers.put(channel, wrapper);
+        ByteBuffer payload = ByteBuffer.wrap(new byte[] { 1, 2 });
+        assertThrows(IllegalStateException.class, () -> transport.sendOnActiveChannel(owner, channel, wrapper, payload));
+        state.set("open");
+        wrappers.put(channel, new RecordingChannel("movement"));
+        assertThrows(IllegalStateException.class, () -> transport.sendOnActiveChannel(owner, channel, wrapper, payload));
+        wrappers.put(channel, wrapper);
+        setField(transport, "peerConnection", null);
+        assertThrows(IllegalStateException.class, () -> transport.sendOnActiveChannel(owner, channel, wrapper, payload));
+        assertEquals(0, payload.position());
+    }
+
+    @Test
     public void readyTaskSettlementResolvesOnlyOnce() {
         AtomicReference<String> resolved = new AtomicReference<>();
         AtomicReference<Throwable> rejected = new AtomicReference<>();

@@ -242,6 +242,7 @@ public class TeaVMRTCTransport implements RTCTransport {
     }
 
     private RTCDataChannel wrapChannel(org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel) {
+        RTCPeerConnection owner = peerConnection;
         String protocol = TeaVMBinds.rtcDataChannelGetProtocol(nativeChannel);
         boolean ordered = TeaVMBinds.rtcDataChannelIsOrdered(nativeChannel);
         boolean reliable = TeaVMBinds.rtcDataChannelIsReliable(nativeChannel);
@@ -255,11 +256,15 @@ public class TeaVMRTCTransport implements RTCTransport {
                 new RTCDataChannel(channel.getLabel(), protocol, ordered, reliable, maxRetransmits, maxPacketLifeTime) {
                     @Override
                     public AsyncTask<RTCDataChannel> ready() {
-                        if ("open".equals(nativeChannel.getReadyState())) {
+                        if (owner == null || peerConnection != owner || channelWrappers.get(nativeChannel) != this) {
+                            return AsyncTask.failed(new IllegalStateException("Data channel detached"));
+                        }
+                        String state = nativeChannel.getReadyState();
+                        if ("open".equals(state)) {
                             return AsyncTask.completed(this);
                         }
                         AsyncTask<RTCDataChannel> readyTask = channelReadyTasks.get(nativeChannel);
-                        if (readyTask != null) {
+                        if ("connecting".equals(state) && readyTask != null) {
                             return readyTask;
                         }
                         return AsyncTask.failed(new IllegalStateException("Data channel is not being opened"));
@@ -269,13 +274,15 @@ public class TeaVMRTCTransport implements RTCTransport {
                     public AsyncTask<Void> write(ByteBuffer message) {
                         NGEPlatform platform = NGEUtils.getPlatform();
                         ByteBuffer payload = message.slice();
-                        return awaitChannelReady(nativeChannel)
+                        return ready()
                             .compose(_ignored ->
                                 platform.promisify(
                                     (res, rej) -> {
                                         try {
-                                            channel.send(TeaVMPlatform.directInput(payload));
+                                            sendOnActiveChannel(owner, channel, this, payload);
                                             res.accept(null);
+                                        } catch (IllegalStateException closed) {
+                                            rej.accept(closed);
                                         } catch (Throwable e) {
                                             logger.log(Level.WARNING, "Error sending message", e);
                                             rej.accept(e);
@@ -375,18 +382,18 @@ public class TeaVMRTCTransport implements RTCTransport {
         return connection;
     }
 
-    private AsyncTask<RTCDataChannel> awaitChannelReady(org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel) {
-        if ("open".equals(nativeChannel.getReadyState())) {
-            return AsyncTask.completed(wrapChannel(nativeChannel));
+    void sendOnActiveChannel(
+        RTCPeerConnection owner,
+        org.ngengine.platform.teavm.webrtc.RTCDataChannel channel,
+        RTCDataChannel wrapper,
+        ByteBuffer payload
+    ) {
+        // The channel may close between ready() and the executor running this write.
+        requireActive(owner);
+        if (channelWrappers.get(channel) != wrapper || !"open".equals(channel.getReadyState())) {
+            throw new IllegalStateException("Data channel is no longer open");
         }
-        RTCDataChannel channel = channelWrappers.get(nativeChannel);
-        if (channel != null) {
-            AsyncTask<RTCDataChannel> readyTask = channel.ready();
-            if (readyTask != null) {
-                return readyTask;
-            }
-        }
-        return AsyncTask.failed(new IllegalStateException("Data channel is not being opened"));
+        channel.send(TeaVMPlatform.directInput(payload));
     }
 
     private AsyncTask<RTCDataChannel> configureChannel(org.ngengine.platform.teavm.webrtc.RTCDataChannel nativeChannel) {
