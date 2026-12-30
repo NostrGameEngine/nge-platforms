@@ -5,7 +5,7 @@ buildscript {
         google()
     }
     dependencies {
-        classpath "com.android.tools.build:gradle:9.2.1"
+        classpath "com.android.tools.build:gradle:${providers.gradleProperty('ngeAndroidGradlePluginVersion').orElse('9.2.1').get()}"
         // Keep fixes for Android Gradle Plugin transitives on the build classpath only.
         constraints {
             classpath "com.google.guava:guava:33.7.2-jre"

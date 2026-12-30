@@ -45,6 +45,7 @@ import java.util.Base64;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -840,6 +841,20 @@ public class AndroidThreadedPlatform extends NGEPlatform {
                 }
                 // }
                 return this;
+            }
+
+            @Override
+            public void observeCompletion(Consumer<T> success, Consumer<Throwable> failure) {
+                Objects.requireNonNull(success, "Success observer required");
+                Objects.requireNonNull(failure, "Failure observer required");
+                // Transport cleanup must still complete after its executor stops accepting work.
+                fut.whenComplete((result, exception) -> {
+                    if (exception == null) {
+                        success.accept(result);
+                    } else {
+                        failure.accept(normalize(exception));
+                    }
+                });
             }
 
             @Override

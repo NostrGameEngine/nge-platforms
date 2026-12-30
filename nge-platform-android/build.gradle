@@ -62,6 +62,8 @@ dependencies {
     androidTestImplementation libs.saferallocNativesAndroid
     implementation libs.libdatachannelJavaArchDetect
     implementation libs.libdatachannelJava
+    // The Java bindings load the ABI-specific JNI library supplied by the Android AAR.
+    runtimeOnly libs.libdatachannelJavaAndroid
     
     implementation libs.okhttpAndroid
 
