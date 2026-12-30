@@ -603,6 +603,28 @@ public class JVMRTCTransportUnitTest {
         }
     }
 
+    @Test(timeout = 15000)
+    public void platformShutdownClosesOnlyRemainingNativePeers() throws Exception {
+        newTransportOrSkip();
+        JVMAsyncPlatform platform = new JVMAsyncPlatform();
+        try {
+            RTCTransport first = platform.newRTCTransport(Duration.ofSeconds(20), "first", List.of());
+            RTCTransport remaining = platform.newRTCTransport(Duration.ofSeconds(20), "live", List.of());
+            List<?> callbacks = (List<?>) getField(platform, "beforeShutdown");
+            assertEquals(2, callbacks.size());
+            first.close();
+            first.close();
+            assertEquals(1, callbacks.size());
+            assertNotNull(getField(remaining, "conn"));
+            platform.shutdown();
+            assertNull(getField(remaining, "conn"));
+            assertTrue(callbacks.isEmpty());
+            remaining.close();
+        } finally {
+            platform.shutdown();
+        }
+    }
+
     private static JVMRTCTransport newTransportOrSkip() {
         try {
             return new JVMRTCTransport();

@@ -1552,8 +1552,18 @@ public class JVMAsyncPlatform extends NGEPlatform {
             "Input exceeds buffer limits"
         );
         JVMRTCTransport transport = new JVMRTCTransport();
-        transport.start(p2pAttemptTimeout, newAsyncExecutor(RTCTransport.class), connId, stunServers);
-        return transport;
+        try {
+            transport.start(p2pAttemptTimeout, newAsyncExecutor(RTCTransport.class), connId, stunServers);
+            transport.registerShutdown(this);
+            return transport;
+        } catch (RuntimeException | Error failure) {
+            try {
+                transport.close();
+            } catch (RuntimeException | Error cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
+        }
     }
 
     private boolean setSdlClipboard(String text) {

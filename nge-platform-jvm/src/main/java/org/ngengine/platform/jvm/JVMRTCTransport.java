@@ -86,7 +86,8 @@ public class JVMRTCTransport implements RTCTransport {
     private final List<RTCTransportListener> listeners = new CopyOnWriteArrayList<>();
     private PeerConnectionConfiguration config;
     private String connId;
-    private PeerConnection conn;
+    private volatile PeerConnection conn;
+    private Runnable unregisterShutdown;
     private final Map<DataChannel, RTCDataChannel> channels = new ConcurrentHashMap<>();
     private final Map<String, List<Consumer<RTCDataChannel>>> pendingIncomingChannelResolvers = new ConcurrentHashMap<>();
     private volatile boolean isInitiator;
@@ -101,6 +102,16 @@ public class JVMRTCTransport implements RTCTransport {
     public JVMRTCTransport() {
         logger.fine("JVMRTCTransport initialized");
         configureLibDataChannelAllocatorIfRequested();
+    }
+
+    /**
+     * Release active channels while the native logger can still call into Java.
+     * Waiting for native static destruction can deadlock against the JVM exit safepoint.
+     */
+    synchronized void registerShutdown(JVMAsyncPlatform owner) {
+        if (conn != null && unregisterShutdown == null) {
+            unregisterShutdown = owner.registerBeforeShutdown(this::close);
+        }
     }
 
     private static synchronized void configureLibDataChannelAllocatorIfRequested() {
@@ -722,6 +733,20 @@ public class JVMRTCTransport implements RTCTransport {
 
     @Override
     public void close() {
+        PeerConnection connection;
+        synchronized (this) {
+            connection = conn;
+            conn = null;
+            if (unregisterShutdown != null) {
+                unregisterShutdown.run();
+                unregisterShutdown = null;
+            }
+        }
+        // Native callbacks can re-enter close. Never hold the transport lock across JNI.
+        if (connection == null) {
+            return;
+        }
+        connected = false;
         Exception transportClosed = new Exception("Transport closed");
         for (Consumer<Throwable> rejector : new ArrayList<>(pendingReadyRejectors)) {
             try {
@@ -741,11 +766,6 @@ public class JVMRTCTransport implements RTCTransport {
         }
         channels.clear();
 
-        if (this.conn != null) {
-            this.conn.close();
-            this.conn = null;
-        }
-
-        this.connected = false;
+        connection.close();
     }
 }
