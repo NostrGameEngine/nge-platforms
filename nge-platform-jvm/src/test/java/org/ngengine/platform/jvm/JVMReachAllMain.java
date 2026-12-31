@@ -77,6 +77,7 @@ public final class JVMReachAllMain {
 
         exerciseReflectionSurface();
         exerciseDirectReflectionInvocations(platform);
+        safeRun("stun-check-rejects-invalid-endpoint", () -> STUNChecker.check("127.0.0.1/path"));
         exerciseDirectInvocations(platform);
         exerciseCryptoAndEncoding(platform);
         exerciseAllocators(platform);
@@ -108,12 +109,47 @@ public final class JVMReachAllMain {
                 return platform.toJSON(map);
             }
         );
+
         safeRun("from-json", () -> platform.fromJSON("{\"name\":\"reach\"}", ReachDto.class));
         safeRun(
             "sign-verify",
             () -> {
                 String sig = platform.schnorrSign(messageHex, privateKey);
                 return platform.schnorrVerify(messageHex, sig, publicKey);
+            }
+        );
+        safeRun("sha256-byte-buffer", () -> platform.sha256(ByteBuffer.wrap(message)));
+        safeRun(
+            "prepared-schnorr-signer",
+            () -> {
+                org.ngengine.platform.SchnorrSigner signer = platform.createSchnorrSigner(
+                    () -> ByteBuffer.wrap(privateKey)
+                );
+                String signature = await(signer.sign(messageHex));
+                return platform.schnorrVerify(messageHex, signature, publicKey);
+            }
+        );
+        safeRun(
+            "secp256k1-keys-and-recovery",
+            () -> {
+                byte[] compressedPublicKey = platform.secp256k1PublicKeyCreate(privateKey, true);
+                byte[] uncompressedPublicKey = platform.secp256k1PublicKeyCreate(privateKey, false);
+                if (
+                    !platform.secp256k1PrivateKeyVerify(privateKey) ||
+                    !platform.secp256k1PublicKeyVerify(compressedPublicKey) ||
+                    !platform.secp256k1PublicKeyVerify(uncompressedPublicKey)
+                ) {
+                    return false;
+                }
+                org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature signature =
+                    platform.secp256k1SignRecoverable(message, privateKey);
+                byte[] recovered = platform.secp256k1RecoverPublicKey(
+                    message,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    true
+                );
+                return java.util.Arrays.equals(compressedPublicKey, recovered);
             }
         );
         safeRun(
@@ -137,6 +173,15 @@ public final class JVMReachAllMain {
         );
         safeRun("secp256k1-shared-secret", () -> platform.secp256k1SharedSecret(privateKey, publicKey));
         safeRun("hmac", () -> platform.hmac(platform.randomBytes(32), message, "suffix".getBytes(StandardCharsets.UTF_8)));
+        safeRun(
+            "hmac-byte-buffers",
+            () ->
+                platform.hmac(
+                    ByteBuffer.wrap(platform.randomBytes(32)),
+                    ByteBuffer.wrap(message),
+                    ByteBuffer.wrap("suffix".getBytes(StandardCharsets.UTF_8))
+                )
+        );
         safeRun(
             "hkdf",
             () -> {
@@ -198,6 +243,28 @@ public final class JVMReachAllMain {
                 ByteBuffer buf = platform.getNativeAllocator().calloc(1, 64);
                 ByteBuffer resized = platform.getNativeAllocator().realloc(buf, 128);
                 platform.getNativeAllocator().free(resized);
+                return null;
+            }
+        );
+        safeRun(
+            "allocator-raw-and-function-pointers",
+            () -> {
+                JVMNGEAllocator allocator = new JVMNGEAllocator();
+                allocator.mallocFunctionPointer();
+                allocator.callocFunctionPointer();
+                allocator.reallocFunctionPointer();
+                allocator.freeFunctionPointer();
+                allocator.alignedAllocFunctionPointer();
+                allocator.alignedFreeFunctionPointer();
+                long raw = allocator.mallocRaw(32);
+                raw = allocator.reallocRaw(raw, 64);
+                allocator.freeRaw(raw);
+                long zeroed = allocator.callocRaw(2, 16);
+                allocator.freeRaw(zeroed);
+                long aligned = allocator.mallocAlignedRaw(16, 32);
+                allocator.freeAlignedRaw(aligned);
+                ByteBuffer alignedBuffer = allocator.mallocAligned(32, 16);
+                allocator.freeBuffer(alignedBuffer);
                 return null;
             }
         );
@@ -301,6 +368,10 @@ public final class JVMReachAllMain {
                 await(store.exists("b.txt"));
                 await(store.listAll());
                 await(store.delete("b.txt"));
+                VStore dataStore = platform.getDataStore("nge-reachall", "data");
+                await(dataStore.writeFully("c.txt", "data".getBytes(StandardCharsets.UTF_8)));
+                await(dataStore.readFully("c.txt"));
+                await(dataStore.delete("c.txt"));
                 return null;
             }
         );
@@ -517,6 +588,14 @@ public final class JVMReachAllMain {
         );
 
         safeRun(
+            "websocket-local-echo",
+            () -> {
+                JVMWebsocketLocalHarness.exercise(platform);
+                return null;
+            }
+        );
+
+        safeRun(
             "rtc-transport",
             () -> {
                 if (!INCLUDE_NATIVE_RTC) {
@@ -720,51 +799,148 @@ public final class JVMReachAllMain {
         safeRun(
             "http-local-server",
             () -> {
-                final java.net.ServerSocket server = new java.net.ServerSocket(0);
+                final java.net.ServerSocket server = new java.net.ServerSocket(
+                    0,
+                    6,
+                    java.net.InetAddress.getByName("127.0.0.1")
+                );
+                server.setSoTimeout(7000);
+                java.util.concurrent.atomic.AtomicReference<Throwable> serverFailure =
+                    new java.util.concurrent.atomic.AtomicReference<>();
                 Thread t = new Thread(() -> {
                     try {
-                        for (int i = 0; i < 2; i++) {
-                            java.net.Socket s = server.accept();
-                            try {
-                                java.io.BufferedReader r = new java.io.BufferedReader(
-                                    new java.io.InputStreamReader(s.getInputStream())
-                                );
-                                String line;
-                                while ((line = r.readLine()) != null && !line.isEmpty()) {}
-                                byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
-                                java.io.OutputStream os = s.getOutputStream();
-                                os.write(
-                                    ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n").getBytes(
-                                            StandardCharsets.UTF_8
-                                        )
-                                );
-                                os.write(body);
-                                os.flush();
-                                s.close();
-                            } catch (Throwable ignored) {}
+                        for (int i = 0; i < 6; i++) {
+                            try (java.net.Socket socket = server.accept()) {
+                                socket.setSoTimeout(5000);
+                                serveHttpRequest(socket);
+                            }
                         }
-                    } catch (Throwable ignored) {} finally {
-                        try {
-                            server.close();
-                        } catch (Throwable ignored) {}
+                    } catch (Throwable failure) {
+                        serverFailure.set(failure);
+                    } finally {
+                        try { server.close(); } catch (Throwable ignored) {}
                     }
-                });
+                }, "nge-reachall-http-server");
                 t.setDaemon(true);
                 t.start();
                 int port = server.getLocalPort();
-                try {
-                    await(platform.httpRequest("GET", "http://127.0.0.1:" + port + "/", Duration.ofSeconds(5), null));
-                } catch (Throwable ignored) {}
-                try {
-                    await(
-                        platform.httpRequestStream("GET", "http://127.0.0.1:" + port + "/", null, Duration.ofSeconds(5), null)
-                    )
-                        .body()
-                        .close();
-                } catch (Throwable ignored) {}
+                String url = "http://127.0.0.1:" + port;
+                safeRun("http-buffered-get", () -> await(platform.httpRequest("GET", url + "/", Duration.ofSeconds(5), null)));
+                safeRun(
+                    "http-stream-get",
+                    () -> {
+                        await(
+                            platform.httpRequestStream(
+                                "GET",
+                                "http://127.0.0.1:" + port + "/",
+                                null,
+                                Duration.ofSeconds(5),
+                                null
+                            )
+                        ).body().close();
+                        return null;
+                    }
+                );
+                safeRun(
+                    "http-byte-array-post",
+                    () ->
+                        await(
+                            platform.httpRequest(
+                                "POST",
+                                url + "/array",
+                                "array-body".getBytes(StandardCharsets.UTF_8),
+                                Duration.ofSeconds(5),
+                                Map.of("X-Reach-All", "array")
+                            )
+                        )
+                );
+                safeRun(
+                    "http-byte-buffer-post",
+                    () ->
+                        await(
+                            platform.httpRequest(
+                                "POST",
+                                url + "/buffer",
+                                ByteBuffer.wrap("buffer-body".getBytes(StandardCharsets.UTF_8)),
+                                Duration.ofSeconds(5),
+                                Map.of("X-Reach-All", "buffer")
+                            )
+                        )
+                );
+                safeRun(
+                    "http-validated-redirect",
+                    () -> await(platform.httpRequest("GET", url + "/redirect", Duration.ofSeconds(5), null))
+                );
+                t.join(8000);
+                if (t.isAlive()) {
+                    server.close();
+                    t.join(1000);
+                }
+                if (serverFailure.get() != null) {
+                    throw new IllegalStateException("Local HTTP server failed", serverFailure.get());
+                }
                 return null;
             }
         );
+    }
+
+    private static void serveHttpRequest(java.net.Socket socket) throws Exception {
+        java.io.InputStream input = socket.getInputStream();
+        String requestLine = readHttpLine(input);
+        int contentLength = 0;
+        String line;
+        while (!(line = readHttpLine(input)).isEmpty()) {
+            int separator = line.indexOf(':');
+            if (separator > 0 && "content-length".equalsIgnoreCase(line.substring(0, separator).trim())) {
+                contentLength = Integer.parseInt(line.substring(separator + 1).trim());
+            }
+        }
+        byte[] requestBody = input.readNBytes(contentLength);
+        if (requestBody.length != contentLength) {
+            throw new java.io.IOException("Incomplete local HTTP request body");
+        }
+
+        String path = requestLine.split(" ", 3)[1];
+        if (path.equals("/redirect")) {
+            writeHttpResponse(socket, 302, "Found", new byte[0], "Location: /final\r\n");
+        } else if (path.equals("/array") || path.equals("/buffer")) {
+            writeHttpResponse(socket, 200, "OK", requestBody, "X-Reach-All: received\r\n");
+        } else {
+            writeHttpResponse(socket, 200, "OK", "ok".getBytes(StandardCharsets.UTF_8), "");
+        }
+    }
+
+    private static String readHttpLine(java.io.InputStream input) throws Exception {
+        java.io.ByteArrayOutputStream line = new java.io.ByteArrayOutputStream();
+        int previous = -1;
+        int next;
+        while ((next = input.read()) >= 0) {
+            if (previous == '\r' && next == '\n') {
+                byte[] bytes = line.toByteArray();
+                return new String(bytes, 0, Math.max(0, bytes.length - 1), StandardCharsets.US_ASCII);
+            }
+            line.write(next);
+            previous = next;
+        }
+        throw new java.io.IOException("Local HTTP request ended before line completed");
+    }
+
+    private static void writeHttpResponse(
+        java.net.Socket socket,
+        int statusCode,
+        String reason,
+        byte[] body,
+        String extraHeaders
+    ) throws Exception {
+        java.io.OutputStream output = socket.getOutputStream();
+        output.write(
+            ("HTTP/1.1 " + statusCode + " " + reason + "\r\n" +
+                "Content-Length: " + body.length + "\r\n" +
+                extraHeaders +
+                "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII)
+        );
+        output.write(body);
+        output.flush();
     }
 
     private static void exerciseClipboardAndBrowser(JVMAsyncPlatform platform) {
@@ -810,9 +986,15 @@ public final class JVMReachAllMain {
                 Point g = Point.getG();
                 Point.add(g, g);
                 Point.mul(g, BigInteger.valueOf(2));
+                Point.mul(Point.add(g, g), BigInteger.valueOf(-3));
                 Point.bytesFromPoint(g);
                 Point.liftX(g.toBytes());
                 Point.schnorrVerify(BigInteger.ONE, g, BigInteger.ONE);
+                Point.hasEvenY(g);
+                Point.hasSquareY(g);
+                Point.isSquare(g.getY());
+                Point.infinityPoint().hashCode();
+                Point.add(Point.infinityPoint(), g).equals(g);
                 return null;
             }
         );
@@ -863,7 +1045,8 @@ public final class JVMReachAllMain {
             "org.ngengine.platform.jvm.FileSystemVStore",
             "org.ngengine.platform.jvm.Point",
             "org.ngengine.platform.jvm.Schnorr",
-            "org.ngengine.platform.jvm.Util"
+            "org.ngengine.platform.jvm.Util",
+            "org.ngengine.platform.jvm.STUNChecker"
         );
 
         for (String className : classNames) {
