@@ -68,6 +68,7 @@ public final class JVMReachAllMain {
     private JVMReachAllMain() {}
 
     public static void main(String[] args) throws Exception {
+        System.setProperty("nge-platforms.allowLoopbackInURIs", "true");
         JVMAsyncPlatform platform = new JVMAsyncPlatform();
         try {
             NGEPlatform.set(platform);
@@ -87,6 +88,7 @@ public final class JVMReachAllMain {
         exerciseHttpRequests(platform);
         exerciseClipboardAndBrowser(platform);
         exerciseUtilityClasses(platform);
+        exerciseStunChecker();
         exerciseNetworkSecurity(platform);
     }
 
@@ -98,6 +100,7 @@ public final class JVMReachAllMain {
 
         safeRun("sha256-string", () -> platform.sha256("reach-all"));
         safeRun("sha256-bytes", () -> platform.sha256(message));
+        safeRun("sha256-byte-buffer", () -> platform.sha256(ByteBuffer.wrap(message)));
         safeRun("to-json-collection", () -> platform.toJSON(List.of("a", "b", "c")));
         safeRun(
             "to-json-map",
@@ -114,6 +117,35 @@ public final class JVMReachAllMain {
             () -> {
                 String sig = platform.schnorrSign(messageHex, privateKey);
                 return platform.schnorrVerify(messageHex, sig, publicKey);
+            }
+        );
+        safeRun(
+            "prepared-schnorr-signer",
+            () -> {
+                org.ngengine.platform.SchnorrSigner signer = platform.createSchnorrSigner(() -> ByteBuffer.wrap(privateKey));
+                String signature = await(signer.sign(messageHex));
+                return platform.schnorrVerify(messageHex, signature, publicKey);
+            }
+        );
+        safeRun(
+            "secp256k1-key-and-recoverable-signature",
+            () -> {
+                byte[] secpPublicKey = platform.secp256k1PublicKeyCreate(privateKey, true);
+                byte[] uncompressedPublicKey = platform.secp256k1PublicKeyCreate(privateKey, false);
+                byte[] hash = platform.sha256(message);
+                org.ngengine.platform.secp256k1.Secp256k1RecoverableSignature signature =
+                    platform.secp256k1SignRecoverable(hash, privateKey);
+                byte[] recovered = platform.secp256k1RecoverPublicKey(
+                    hash,
+                    signature.getSignature64(),
+                    signature.getRecoveryId(),
+                    true
+                );
+                platform.secp256k1SharedSecret(privateKey, secpPublicKey);
+                return platform.secp256k1PrivateKeyVerify(privateKey) &&
+                    platform.secp256k1PublicKeyVerify(secpPublicKey) &&
+                    platform.secp256k1PublicKeyVerify(uncompressedPublicKey) &&
+                    platform.secp256k1PublicKeyVerify(recovered);
             }
         );
         safeRun(
@@ -137,6 +169,14 @@ public final class JVMReachAllMain {
         );
         safeRun("secp256k1-shared-secret", () -> platform.secp256k1SharedSecret(privateKey, publicKey));
         safeRun("hmac", () -> platform.hmac(platform.randomBytes(32), message, "suffix".getBytes(StandardCharsets.UTF_8)));
+        safeRun(
+            "hmac-byte-buffers",
+            () -> platform.hmac(
+                ByteBuffer.wrap(platform.randomBytes(32)),
+                ByteBuffer.wrap(message),
+                ByteBuffer.wrap("suffix".getBytes(StandardCharsets.UTF_8))
+            )
+        );
         safeRun(
             "hkdf",
             () -> {
@@ -198,6 +238,21 @@ public final class JVMReachAllMain {
                 ByteBuffer buf = platform.getNativeAllocator().calloc(1, 64);
                 ByteBuffer resized = platform.getNativeAllocator().realloc(buf, 128);
                 platform.getNativeAllocator().free(resized);
+                return null;
+            }
+        );
+        safeRun(
+            "allocator-raw-and-function-pointers",
+            () -> {
+                org.ngengine.platform.NGEAllocator allocator = platform.getNativeAllocator();
+                long address = allocator.mallocRaw(32);
+                allocator.freeRaw(address);
+                allocator.mallocFunctionPointer();
+                allocator.callocFunctionPointer();
+                allocator.reallocFunctionPointer();
+                allocator.freeFunctionPointer();
+                allocator.alignedAllocFunctionPointer();
+                allocator.alignedFreeFunctionPointer();
                 return null;
             }
         );
@@ -306,6 +361,30 @@ public final class JVMReachAllMain {
         );
 
         safeRun(
+            "platform-data-store",
+            () -> {
+                String previousDataDir = System.getProperty("app.data.dir");
+                Path dataRoot = Files.createTempDirectory("nge-reachall-data");
+                try {
+                    System.setProperty("app.data.dir", dataRoot.toString());
+                    VStore store = platform.getDataStore("nge-reachall", "data");
+                    await(store.writeFully("data.txt", "stored".getBytes(StandardCharsets.UTF_8)));
+                    await(store.readFully("data.txt"));
+                    await(store.exists("data.txt"));
+                    await(store.listAll());
+                    await(store.delete("data.txt"));
+                } finally {
+                    if (previousDataDir == null) {
+                        System.clearProperty("app.data.dir");
+                    } else {
+                        System.setProperty("app.data.dir", previousDataDir);
+                    }
+                }
+                return null;
+            }
+        );
+
+        safeRun(
             "filesystem-createIfAbsent",
             () -> {
                 Path tmp = Files.createTempDirectory("nge-reachall-createifabsent");
@@ -365,6 +444,11 @@ public final class JVMReachAllMain {
     }
 
     private static void exerciseTransports(JVMAsyncPlatform platform) {
+        safeRun("websocket-local-exchange", () -> {
+            JVMWebsocketLocalHarness.run(platform);
+            return null;
+        });
+
         safeRun(
             "websocket-transport",
             () -> {
@@ -863,7 +947,8 @@ public final class JVMReachAllMain {
             "org.ngengine.platform.jvm.FileSystemVStore",
             "org.ngengine.platform.jvm.Point",
             "org.ngengine.platform.jvm.Schnorr",
-            "org.ngengine.platform.jvm.Util"
+            "org.ngengine.platform.jvm.Util",
+            "org.ngengine.platform.jvm.STUNChecker"
         );
 
         for (String className : classNames) {
@@ -1105,6 +1190,17 @@ public final class JVMReachAllMain {
                         m2.invoke(null, java.net.InetAddress.getByName("127.0.0.1"));
                     } catch (Throwable ignored) {}
                 } catch (Throwable ignored) {}
+                return null;
+            }
+        );
+    }
+
+    private static void exerciseStunChecker() {
+        safeRun(
+            "stun-checker",
+            () -> {
+                STUNChecker.check("invalid host:bad-port");
+                STUNChecker.check("127.0.0.1:9");
                 return null;
             }
         );
