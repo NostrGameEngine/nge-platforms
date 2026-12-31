@@ -164,6 +164,8 @@ tasks.register('generateNativeImageMetadata', JavaExec) {
         languageVersion = JavaLanguageVersion.of(25)
         vendor = JvmVendorSpec.GRAAL_VM
     }
+    systemProperty 'nge-platforms.allowLoopbackInURIs', 'true'
+    systemProperty 'nge.reachall.includeNativeRtc', 'true'
     workingDir = project.projectDir
     outputs.dir(nativeImageMetadataMainDir)
     outputs.upToDateWhen { false }

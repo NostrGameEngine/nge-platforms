@@ -6088,6 +6088,23 @@
             "type": "org.ngengine.platform.jvm.JVMReachAllMain$ReachDto"
         },
         {
+            "type": "org.ngengine.platform.jvm.JVMReachAllWebsocketHarnessTest",
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+
+                    ]
+                },
+                {
+                    "name": "exchangesTextAndBinaryFramesWithLoopbackPeer",
+                    "parameterTypes": [
+
+                    ]
+                }
+            ]
+        },
+        {
             "type": "org.ngengine.platform.jvm.JVMSecp256k1Test",
             "methods": [
                 {
@@ -6826,6 +6843,9 @@
                     ]
                 }
             ]
+        },
+        {
+            "type": "org.ngengine.platform.jvm.STUNChecker"
         },
         {
             "type": "org.ngengine.platform.jvm.STUNCheckerTest",
