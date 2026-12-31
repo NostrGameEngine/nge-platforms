@@ -6,6 +6,6 @@
   "devDependencies": {
     "@roamhq/wrtc": "0.10.0",
     "puppeteer-core": "^26.1.0",
-    "ws": "^8.18.3"
+    "ws": "^8.23.4"
   }
 }

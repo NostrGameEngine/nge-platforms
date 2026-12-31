@@ -317,7 +317,8 @@ subprojects { proj ->
         if (conf.name.startsWith("unified-test-platform-")) {
             conf.dependencies.add(proj.dependencies.platform("io.netty:netty-bom:4.1.137.Final"))
         }
-        if (conf.name.startsWith("unified-test-platform-") || conf.name == "lintClassPath") {
+        if (conf.name.startsWith("unified-test-platform-") ||
+                conf.name in ["lintClassPath", "androidLintTool"]) {
             [
                 "com.google.guava:guava:33.7.2-jre",
                 "org.apache.commons:commons-lang3:3.18.0",

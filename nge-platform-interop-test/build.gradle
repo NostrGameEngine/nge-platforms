@@ -1,7 +1,23 @@
+buildscript {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath "com.github.node-gradle:gradle-node-plugin:7.1.0"
+        // The interop harness has its own plugin classpath, separate from the TeaVM module.
+        constraints {
+            classpath "com.fasterxml.jackson.core:jackson-core:2.18.11"
+            classpath "com.fasterxml.jackson.core:jackson-databind:2.18.11"
+        }
+    }
+}
+
 plugins {
     id "base"
-    id "com.github.node-gradle.node" version "7.1.0"
 }
+
+apply plugin: "com.github.node-gradle.node"
 
 def hasAndroidInterop = rootProject.findProject(":nge-platform-interop-test:android") != null
 def hasIosInterop = rootProject.findProject(":nge-platform-interop-test:ios") != null
